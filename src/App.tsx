@@ -14,7 +14,7 @@ export default function App(){
  const [assets,setAssets]=useState<Asset[]>([]);
  const [busy,setBusy]=useState(false); const [error,setError]=useState('');
  const [tab,setTab]=useState('mercado');
- useEffect(()=>{localStorage.setItem('cl-capital',JSON.stringify(capital));localStorage.setItem('cl-cash',JSON.stringify(cash));localStorage.setItem('cl-pos',JSON.stringify(positions));localStorage.setItem('cl-trades',JSON.stringify(trades));},[capital,cash,positions,trades]);
+ useEffect(()=>{localStorage.setItem('cl-capital',JSON.stringify(capital));localStorage.setItem('cl-cash',JSON.stringify(cash));localStorage.setItem('cl-pos',JSON.stringify(positions));localStorage.setItem('cl-trades',JSON.stringify(trades));},[capital,cash,positions,trades,autoEnabled,peak,processed,decisions]);
  async function refresh(){setBusy(true);setError('');try{const data=await Promise.all(symbols.map(async s=>{const r=await fetch('/api/market?symbol='+s);if(!r.ok)throw Error('Feed de mercado no disponible (HTTP '+r.status+')');const payload=await r.json();const rows=payload.candles;const closes=rows.map((x:any)=>Number(x.close));const last=closes.at(-1)!;return {symbol:s.replace('USDT',''),price:last,change:(last/closes.at(-2)!-1)*100,history:closes,updated:Date.now()};}));setAssets(data);}catch(e:any){setError(e.message||'No se pudieron actualizar los precios.');}finally{setBusy(false)}}
  useEffect(()=>{refresh();const id=setInterval(refresh,60000);return()=>clearInterval(id)},[]);
  const equity=useMemo(()=>cash+assets.reduce((a,x)=>a+(positions[x.symbol]?.qty||0)*x.price,0),[cash,assets,positions]);
