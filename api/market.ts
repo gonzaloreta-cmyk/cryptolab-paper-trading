@@ -8,7 +8,7 @@ export default async function handler(req: any, res: any) {
   const binanceHosts = ['https://api.binance.com','https://api1.binance.com','https://api2.binance.com','https://api3.binance.com'];
   for (const host of binanceHosts) {
     try {
-      const response = await fetch(host + '/api/v3/klines?symbol=' + symbol + '&interval=15m&limit=100', { headers: { 'Accept': 'application/json' } });
+      const response = await fetch(host + '/api/v3/klines?symbol=' + symbol + '&interval=15m&limit=500', { headers: { 'Accept': 'application/json' } });
       if (!response.ok) { providers.push('Binance ' + response.status); continue; }
       const rows: any[] = await response.json();
       if (!Array.isArray(rows) || rows.length < 30) { providers.push('Binance datos insuficientes'); continue; }
@@ -23,7 +23,7 @@ export default async function handler(req: any, res: any) {
     if (response.ok) {
       const rows: any[] = await response.json();
       if (Array.isArray(rows) && rows.length >= 30) {
-        const candles = rows.slice(0,100).reverse().map(row => ({ time: Number(row[0])*1000, low: Number(row[1]), high: Number(row[2]), open: Number(row[3]), close: Number(row[4]), volume: Number(row[5]) }));
+        const candles = rows.slice(0,300).reverse().map(row => ({ time: Number(row[0])*1000, low: Number(row[1]), high: Number(row[2]), open: Number(row[3]), close: Number(row[4]), volume: Number(row[5]) }));
         return res.status(200).json({ symbol, source: 'Coinbase Exchange', candles, updatedAt: Date.now() });
       }
       providers.push('Coinbase datos insuficientes');
@@ -38,7 +38,7 @@ export default async function handler(req: any, res: any) {
       const key = body.result && Object.keys(body.result).find(k => k !== 'last');
       const rows: any[] = key ? body.result[key] : [];
       if (!body.error?.length && rows.length >= 30) {
-        const candles = rows.slice(-100).map(row => ({ time: Number(row[0])*1000, open: Number(row[1]), high: Number(row[2]), low: Number(row[3]), close: Number(row[4]), volume: Number(row[6]) }));
+        const candles = rows.slice(-500).map(row => ({ time: Number(row[0])*1000, open: Number(row[1]), high: Number(row[2]), low: Number(row[3]), close: Number(row[4]), volume: Number(row[6]) }));
         return res.status(200).json({ symbol, source: 'Kraken', candles, updatedAt: Date.now() });
       }
       providers.push('Kraken datos insuficientes o par no disponible');
