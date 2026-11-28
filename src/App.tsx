@@ -1,37 +1,111 @@
-import { useEffect,useMemo,useState } from 'react';
-import { Activity,ArrowDownRight,ArrowUpRight,Bitcoin,RefreshCw,ShieldCheck,Wallet,RotateCcw } from 'lucide-react';
-import { Area,AreaChart,CartesianGrid,ResponsiveContainer,Tooltip,XAxis,YAxis } from 'recharts';
-type Asset={symbol:string;price:number;change:number;history:number[];updated:number};
-type Trade={id:string;symbol:string;side:'COMPRA'|'VENTA';price:number;qty:number;fee:number;time:string;reason:string};
-const symbols=['BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT','XRPUSDT'];
-const fmt=(n:number)=>new Intl.NumberFormat('es-UY',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(n);
-const read=(k:string,d:any)=>{try{return JSON.parse(localStorage.getItem(k)||'null')??d}catch{return d}};
-export default function App(){
+import { useEffect, useMemo, useState } from 'react';
+import { Activity, ArrowDownRight, ArrowUpRight, RefreshCw, ShieldCheck, Wallet, RotateCcw } from 'lucide-react';
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+
+type Candle = { time:number; open:number; high:number; low:number; close:number; volume:number };
+type Asset = { symbol:string; price:number; change:number; history:number[]; candleTime:number; updated:number; source:string };
+type Position = { qty:number; avg:number };
+type Trade = { id:string; symbol:string; side:'COMPRA'|'VENTA'; price:number; qty:number; fee:number; time:string; reason:string };
+const symbols = ['BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT','XRPUSDT'];
+const fmt = (n:number) => new Intl.NumberFormat('es-UY',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(n);
+const read = <T,>(key:string, fallback:T):T => { try { const value=localStorage.getItem(key); return value ? JSON.parse(value) as T : fallback; } catch { return fallback; } };
+function ema(values:number[], period:number) { if(values.length<period)return 0; const k=2/(period+1); let value=values.slice(0,period).reduce((a,b)=>a+b,0)/period; for(const item of values.slice(period)) value=item*k+value*(1-k); return value; }
+function rsi(values:number[], period=14) { if(values.length<=period)return 50; let gains=0,losses=0; for(let i=values.length-period;i<values.length;i++){const diff=values[i]-values[i-1];if(diff>0)gains+=diff;else losses-=diff;} if(losses===0)return 100; return 100-100/(1+gains/losses); }
+
+export default function App() {
  const [capital,setCapital]=useState<number>(()=>read('cl-capital',500));
  const [cash,setCash]=useState<number>(()=>read('cl-cash',500));
- const [positions,setPositions]=useState<Record<string,{qty:number;avg:number}>>(()=>read('cl-pos',{}));
+ const [positions,setPositions]=useState<Record<string,Position>>(()=>read('cl-pos',{}));
  const [trades,setTrades]=useState<Trade[]>(()=>read('cl-trades',[]));
  const [assets,setAssets]=useState<Asset[]>([]);
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState('');
  const [marketSource,setMarketSource]=useState('—');
- const [busy,setBusy]=useState(false); const [error,setError]=useState('');
  const [tab,setTab]=useState('mercado');
- useEffect(()=>{localStorage.setItem('cl-capital',JSON.stringify(capital));localStorage.setItem('cl-cash',JSON.stringify(cash));localStorage.setItem('cl-pos',JSON.stringify(positions));localStorage.setItem('cl-trades',JSON.stringify(trades));},[capital,cash,positions,trades,autoEnabled,peak,processed,decisions]);
- async function refresh(){setBusy(true);setError('');try{const data=await Promise.all(symbols.map(async s=>{const r=await fetch('/api/market?symbol='+s);if(!r.ok)throw Error('Feed de mercado no disponible (HTTP '+r.status+')');const payload=await r.json();const rows=payload.candles;const closes=rows.map((x:any)=>Number(x.close));const last=closes.at(-1)!;setMarketSource(payload.source||'Proveedor público');return {symbol:s.replace('USDT',''),price:last,change:(last/closes.at(-2)!-1)*100,history:closes,updated:Date.now()};}));setAssets(data);}catch(e:any){setAssets([]);setAutoEnabled(false);setError(e.message||'No se pudieron actualizar los precios. El bot quedó pausado.');}finally{setBusy(false)}}
- useEffect(()=>{refresh();const id=setInterval(refresh,60000);return()=>clearInterval(id)},[]);
- const equity=useMemo(()=>cash+assets.reduce((a,x)=>a+(positions[x.symbol]?.qty||0)*x.price,0),[cash,assets,positions]);
- const invested=equity-cash; const pnl=equity-capital;
- const chart=useMemo(()=>trades.slice().reverse().reduce((a,t)=>{const prev=a[a.length-1]?.value??capital;return [...a,{time:new Date(t.time).toLocaleTimeString('es-UY',{hour:'2-digit',minute:'2-digit'}),value:prev+(t.side==='VENTA'?(t.price*t.qty-t.fee):-(t.price*t.qty+t.fee))}]},[{time:'Inicio',value:capital}]),[trades,capital]);
- function execute(symbol:string,side:'COMPRA'|'VENTA',price:number,reason:string){const pos=positions[symbol]||{qty:0,avg:0};const feeRate=.001,slippage=.0005;const fill=price*(side==='COMPRA'?1+slippage:1-slippage);let qty=side==='COMPRA'?Math.min((cash*.2)/(fill*(1+feeRate)),cash/(fill*(1+feeRate))):pos.qty;if(qty<=0)return;const fee=fill*qty*feeRate;if(side==='COMPRA'){setCash(v=>v-fill*qty-fee);setPositions(v=>({...v,[symbol]:{qty:pos.qty+qty,avg:(pos.avg*pos.qty+fill*qty)/(pos.qty+qty)}}));}else{setCash(v=>v+fill*qty-fee);setPositions(v=>({...v,[symbol]:{qty:0,avg:0}}));}setTrades(v=>[{id:crypto.randomUUID(),symbol,side,price:fill,qty,fee,time:new Date().toISOString(),reason},...v]);}
- function reset(){if(!confirm('¿Borrar toda la simulación y volver al capital inicial?'))return;setCash(capital);setPositions({});setTrades([]);}
- const priceFor=(s:string)=>assets.find(a=>a.symbol===s)?.price||0;
- return <main className="shell"><header><div className="brand"><div className="brandicon"><Activity/></div><div><b>CryptoLab</b><small>PAPER TRADING LAB</small></div></div><div className="status"><span className="dot"/> SIMULACIÓN ACTIVA</div></header>
- <section className="hero"><div><p className="eyebrow">PANEL DE CONTROL · MERCADO SPOT</p><h1>Tu laboratorio<br/><span>de trading.</span></h1><p className="muted">Probá estrategias con datos públicos y capital virtual. Sin dinero real.</p></div><div className="capitalbox"><small>VALOR DE CARTERA</small><strong>{fmt(equity)}</strong><span className={pnl>=0?'positive':'negative'}>{pnl>=0?'+':''}{fmt(pnl)} ({capital?((pnl/capital)*100).toFixed(2):'0'}%) desde inicio</span></div></section>
- <section className="stats"><div className="stat"><small><Wallet size={15}/> EFECTIVO</small><b>{fmt(cash)}</b></div><div className="stat"><small>POSICIONES</small><b>{fmt(invested)}</b></div><div className="stat"><small>OPERACIONES</small><b>{trades.length}</b></div><div className="stat"><small>RESULTADO</small><b className={pnl>=0?'positive':'negative'}>{fmt(pnl)}</b></div></section>
- <nav><button className={tab==='mercado'?'active':''} onClick={()=>setTab('mercado')}>Mercado</button><button className={tab==='cartera'?'active':''} onClick={()=>setTab('cartera')}>Cartera</button><button className={tab==='historial'?'active':''} onClick={()=>setTab('historial')}>Operaciones</button></nav>
- {tab==='mercado'&&<section className="panel"><div className="panelhead"><div><h2>Mercado en vivo</h2><p className="muted">Precios públicos · velas de 15 minutos · Binance / Coinbase / Kraken</p></div><button className="iconbtn" onClick={refresh} disabled={busy}><RefreshCw size={17} className={busy?'spin':''}/></button></div>{error&&<p className="error">{error} · Reintentá actualizar.</p>}<div className="assetlist">{assets.map(a=>{const pos=positions[a.symbol]?.qty||0;return <article className="asset" key={a.symbol}><div className="coin">{a.symbol.slice(0,1)}</div><div className="assetname"><b>{a.symbol}</b><small>{a.symbol==='BTC'?'Bitcoin':a.symbol==='ETH'?'Ethereum':a.symbol==='SOL'?'Solana':a.symbol==='BNB'?'BNB':'XRP'}</small></div><div className="assetprice"><b>{fmt(a.price)}</b><small className={a.change>=0?'positive':'negative'}>{a.change>=0?'+':''}{a.change.toFixed(2)}%</small></div><div className="actions"><button onClick={()=>execute(a.symbol,'COMPRA',a.price,'Compra manual paper')}>Comprar</button><button className="sell" disabled={!pos} onClick={()=>execute(a.symbol,'VENTA',a.price,'Venta manual paper')}>Vender</button></div></article>})}{!assets.length&&!error&&<p className="muted">Cargando cotizaciones…</p>}</div><p className="footnote">Fuente: {marketSource} · datos públicos. Comisión virtual 0,10% y deslizamiento estimado 0,05%. Última actualización: {assets[0]?new Date(assets[0].updated).toLocaleTimeString('es-UY'):'—'}.</p></section>}
- {tab==='cartera'&&<section className="panel"><div className="panelhead"><div><h2>Tu cartera virtual</h2><p className="muted">Posiciones abiertas a precio de mercado</p></div></div>{Object.entries(positions).filter(([,p])=>p.qty>0).map(([s,p])=><div className="holding" key={s}><b>{s}</b><span>{p.qty.toFixed(6)}</span><span>{fmt(p.avg)} promedio</span><strong>{fmt(p.qty*priceFor(s))}</strong></div>)}{!Object.values(positions).some(p=>p.qty>0)&&<p className="muted">Todavía no hay posiciones abiertas.</p>}<div className="chart"><h3>Evolución estimada</h3><ResponsiveContainer width="100%" height={220}><AreaChart data={chart}><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#60a5fa" stopOpacity={.3}/><stop offset="100%" stopColor="#60a5fa" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#263249" strokeDasharray="3 3"/><XAxis dataKey="time" stroke="#8390a7"/><YAxis stroke="#8390a7" tickFormatter={v=>'$'+v}/><Tooltip formatter={(v:any)=>fmt(Number(v))}/><Area type="monotone" dataKey="value" stroke="#60a5fa" fill="url(#g)"/></AreaChart></ResponsiveContainer></div></section>}
- {tab==='historial'&&<section className="panel"><div className="panelhead"><div><h2>Historial</h2><p className="muted">Registro de operaciones simuladas</p></div></div>{trades.map(t=><div className="trade" key={t.id}><div className={t.side==='COMPRA'?'buyicon':'sellicon'}>{t.side==='COMPRA'?<ArrowDownRight/>:<ArrowUpRight/>}</div><div><b>{t.side} {t.symbol}</b><small>{new Date(t.time).toLocaleString('es-UY')} · {t.reason}</small></div><strong>{fmt(t.price*t.qty)}</strong></div>)}{!trades.length&&<p className="muted">No hay operaciones registradas.</p>}</section>}
- <section className="panel settings"><div><h2>Configuración</h2><p className="muted">Capital virtual inicial (USD)</p></div><div className="settingrow"><input type="number" min="50" max="100000" value={capital} onChange={e=>setCapital(Math.max(50,Number(e.target.value)))}/><button className="reset" onClick={reset}><RotateCcw size={15}/> Reiniciar simulación</button></div></section>
- <footer><ShieldCheck size={16}/> <span>Modo educativo. No se ejecutan órdenes reales. Los resultados simulados no garantizan rendimientos futuros. La estrategia automática EMA/RSI y sus controles de riesgo se incorporarán en la siguiente etapa.</span></footer>
+ const [autoEnabled,setAutoEnabled]=useState<boolean>(()=>read('cl-auto',false));
+ const [peak,setPeak]=useState<number>(()=>read('cl-peak',500));
+ const [processed,setProcessed]=useState<Record<string,number>>(()=>read('cl-processed',{}));
+ const [decisions,setDecisions]=useState<string[]>(()=>read('cl-decisions',[]));
+
+ useEffect(()=>{
+  localStorage.setItem('cl-capital',JSON.stringify(capital));
+  localStorage.setItem('cl-cash',JSON.stringify(cash));
+  localStorage.setItem('cl-pos',JSON.stringify(positions));
+  localStorage.setItem('cl-trades',JSON.stringify(trades));
+  localStorage.setItem('cl-auto',JSON.stringify(autoEnabled));
+  localStorage.setItem('cl-peak',JSON.stringify(peak));
+  localStorage.setItem('cl-processed',JSON.stringify(processed));
+  localStorage.setItem('cl-decisions',JSON.stringify(decisions));
+ },[capital,cash,positions,trades,autoEnabled,peak,processed,decisions]);
+
+ async function refresh() {
+  setBusy(true); setError('');
+  try {
+   const result=await Promise.all(symbols.map(async symbol=>{
+    const response=await fetch('/api/market?symbol='+symbol);
+    if(!response.ok) throw new Error('Feed no disponible (HTTP '+response.status+')');
+    const payload=await response.json();
+    const rows: Candle[]=payload.candles;
+    if(!Array.isArray(rows)||rows.length<30) throw new Error('Datos insuficientes para '+symbol);
+    const closed=rows.slice(0,-1);
+    const closes=closed.map(c=>Number(c.close));
+    const last=closes[closes.length-1], previous=closes[closes.length-2];
+    if(!Number.isFinite(last)||!Number.isFinite(previous)||last<=0) throw new Error('Precio inválido para '+symbol);
+    return {symbol:symbol.replace('USDT',''),price:last,change:(last/previous-1)*100,history:closes,candleTime:closed[closed.length-1].time,updated:Date.now(),source:payload.source||'Proveedor público'} as Asset;
+   }));
+   setAssets(result); setMarketSource([...new Set(result.map(a=>a.source))].join(' / '));
+  } catch(e:any) { setError(e?.message||'No se pudieron actualizar los precios.'); setAutoEnabled(false); }
+  finally { setBusy(false); }
+ }
+ useEffect(()=>{void refresh();const timer=setInterval(()=>void refresh(),60000);return()=>clearInterval(timer);},[]);
+
+ const equity=useMemo(()=>cash+assets.reduce((sum,a)=>sum+(positions[a.symbol]?.qty||0)*a.price,0),[cash,assets,positions]);
+ const invested=equity-cash;
+ const pnl=equity-capital;
+ const chart=useMemo(()=>trades.slice().reverse().reduce((points,t)=>{const previous=points[points.length-1]?.value??capital;const delta=t.side==='VENTA'?t.price*t.qty-t.fee:-(t.price*t.qty+t.fee);return [...points,{time:new Date(t.time).toLocaleTimeString('es-UY',{hour:'2-digit',minute:'2-digit'}),value:previous+delta}];},[{time:'Inicio',value:capital}]),[trades,capital]);
+
+ function execute(symbol:string,side:'COMPRA'|'VENTA',price:number,reason:string) {
+  const position=positions[symbol]||{qty:0,avg:0};
+  const fill=price*(side==='COMPRA'?1.0005:0.9995);
+  const qty=side==='COMPRA'?Math.min((cash*.2)/(fill*1.001),cash/(fill*1.001)):position.qty;
+  if(qty<=0)return;
+  const fee=fill*qty*.001;
+  if(side==='COMPRA'){setCash(v=>v-fill*qty-fee);setPositions(v=>({...v,[symbol]:{qty:position.qty+qty,avg:(position.avg*position.qty+fill*qty)/(position.qty+qty)}}));}
+  else {setCash(v=>v+fill*qty-fee);setPositions(v=>({...v,[symbol]:{qty:0,avg:0}}));}
+  setTrades(v=>[{id:crypto.randomUUID(),symbol,side,price:fill,qty,fee,time:new Date().toISOString(),reason},...v]);
+ }
+ function reset(){if(!confirm('¿Borrar la simulación y volver al capital inicial?'))return;setCash(capital);setPositions({});setTrades([]);setPeak(capital);setProcessed({});setDecisions([]);setAutoEnabled(false);}
+
+ useEffect(()=>{
+  if(!autoEnabled||assets.length!==symbols.length)return;
+  const current=cash+assets.reduce((sum,a)=>sum+(positions[a.symbol]?.qty||0)*a.price,0);
+  const high=Math.max(peak,current); if(high!==peak)setPeak(high);
+  if(current<=high*.85){setAutoEnabled(false);setDecisions(v=>['Corte global: drawdown del 15%; bot pausado.',...v].slice(0,100));return;}
+  for(const asset of assets){
+   const symbol=asset.symbol, position=positions[symbol]||{qty:0,avg:0}, previousProcessed=processed[symbol]===asset.candleTime;
+   const values=asset.history, fast=ema(values,9), slow=ema(values,21), fastPrev=ema(values.slice(0,-1),9), slowPrev=ema(values.slice(0,-1),21), strength=rsi(values,14);
+   let side:'COMPRA'|'VENTA'|null=null, reason='Sin señal: condiciones EMA/RSI no cumplidas.';
+   if(position.qty>0&&asset.price<=position.avg*.97){side='VENTA';reason='Stop loss 3% alcanzado.';}
+   else if(position.qty>0&&asset.price>=position.avg*1.06){side='VENTA';reason='Take profit 6% alcanzado.';}
+   else if(!previousProcessed&&position.qty>0&&((fastPrev>=slowPrev&&fast<slow)||strength>=76)){side='VENTA';reason=fast<slow?'Cruce bajista EMA 9/21.':'RSI igual o superior a 76.';}
+   else if(!previousProcessed&&position.qty===0&&fastPrev<=slowPrev&&fast>slow&&strength>=45&&strength<=68){side='COMPRA';reason='Cruce alcista EMA 9/21 y RSI entre 45 y 68.';}
+   if(!previousProcessed)setProcessed(v=>({...v,[symbol]:asset.candleTime}));
+   if(side){const fill=asset.price*(side==='COMPRA'?1.0005:.9995),qty=side==='COMPRA'?Math.min(current*.2/(fill*1.001),cash/(fill*1.001)):position.qty,fee=fill*qty*.001;if(qty>0){if(side==='COMPRA'){setCash(v=>v-fill*qty-fee);setPositions(v=>({...v,[symbol]:{qty:position.qty+qty,avg:(position.avg*position.qty+fill*qty)/(position.qty+qty)}}));}else{setCash(v=>v+fill*qty-fee);setPositions(v=>({...v,[symbol]:{qty:0,avg:0}}));}setTrades(v=>[{id:crypto.randomUUID(),symbol,side,price:fill,qty,fee,time:new Date().toISOString(),reason},...v]);setDecisions(v=>[symbol+': '+reason,...v].slice(0,100));}}
+   else if(!previousProcessed)setDecisions(v=>[symbol+': '+reason+' (RSI '+strength.toFixed(1)+')',...v].slice(0,100));
+  }
+ },[assets,autoEnabled]);
+
+ const priceFor=(symbol:string)=>assets.find(a=>a.symbol===symbol)?.price||0;
+ return <main className="shell">
+  <header><div className="brand"><div className="brandicon"><Activity/></div><div><b>CryptoLab</b><small>PAPER TRADING LAB</small></div></div><div className="status"><span className="dot"/> SIMULACIÓN ACTIVA</div></header>
+  <section className="hero"><div><p className="eyebrow">PANEL DE CONTROL · MERCADO SPOT</p><h1>Tu laboratorio<br/><span>de trading.</span></h1><p className="muted">Probá estrategias con datos públicos y capital virtual. Sin dinero real.</p></div><div className="capitalbox"><small>VALOR DE CARTERA</small><strong>{fmt(equity)}</strong><span className={pnl>=0?'positive':'negative'}>{pnl>=0?'+':''}{fmt(pnl)} ({capital?((pnl/capital)*100).toFixed(2):'0'}%) desde inicio</span></div></section>
+  <section className="stats"><div className="stat"><small><Wallet size={15}/> EFECTIVO</small><b>{fmt(cash)}</b></div><div className="stat"><small>POSICIONES</small><b>{fmt(invested)}</b></div><div className="stat"><small>OPERACIONES</small><b>{trades.length}</b></div><div className="stat"><small>RESULTADO</small><b className={pnl>=0?'positive':'negative'}>{fmt(pnl)}</b></div></section>
+  <nav><button className={tab==='mercado'?'active':''} onClick={()=>setTab('mercado')}>Mercado</button><button className={tab==='cartera'?'active':''} onClick={()=>setTab('cartera')}>Cartera</button><button className={tab==='historial'?'active':''} onClick={()=>setTab('historial')}>Operaciones</button></nav>
+  {tab==='mercado'&&<section className="panel"><div className="panelhead"><div><h2>Mercado en vivo</h2><p className="muted">Velas cerradas de 15 minutos · Binance / Coinbase / Kraken</p></div><button className="iconbtn" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={17} className={busy?'spin':''}/></button></div>{error&&<p className="error">{error} · Bot pausado. Reintentá actualizar.</p>}<div className="assetlist">{assets.map(a=>{const qty=positions[a.symbol]?.qty||0;return <article className="asset" key={a.symbol}><div className="coin">{a.symbol[0]}</div><div className="assetname"><b>{a.symbol}</b><small>{a.symbol==='BTC'?'Bitcoin':a.symbol==='ETH'?'Ethereum':a.symbol==='SOL'?'Solana':a.symbol==='BNB'?'BNB':'XRP'}</small></div><div className="assetprice"><b>{fmt(a.price)}</b><small className={a.change>=0?'positive':'negative'}>{a.change>=0?'+':''}{a.change.toFixed(2)}%</small></div><div className="actions"><button onClick={()=>execute(a.symbol,'COMPRA',a.price,'Compra manual paper')}>Comprar</button><button className="sell" disabled={!qty} onClick={()=>execute(a.symbol,'VENTA',a.price,'Venta manual paper')}>Vender</button></div></article>;})}{!assets.length&&!error&&<p className="muted">Cargando cotizaciones…</p>}</div><p className="footnote">Fuente: {marketSource}. Comisión virtual 0,10% y deslizamiento estimado 0,05%. Última actualización: {assets[0]?new Date(assets[0].updated).toLocaleTimeString('es-UY'):'—'}.</p></section>}
+  {tab==='cartera'&&<section className="panel"><div className="panelhead"><div><h2>Tu cartera virtual</h2><p className="muted">Posiciones abiertas a precio de mercado</p></div></div>{Object.entries(positions).filter(([,p])=>p.qty>0).map(([symbol,p])=><div className="holding" key={symbol}><b>{symbol}</b><span>{p.qty.toFixed(6)}</span><span>{fmt(p.avg)} promedio</span><strong>{fmt(p.qty*priceFor(symbol))}</strong></div>)}{!Object.values(positions).some(p=>p.qty>0)&&<p className="muted">Todavía no hay posiciones abiertas.</p>}<div className="chart"><h3>Evolución estimada</h3><ResponsiveContainer width="100%" height={220}><AreaChart data={chart}><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#60a5fa" stopOpacity={.3}/><stop offset="100%" stopColor="#60a5fa" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#263249" strokeDasharray="3 3"/><XAxis dataKey="time" stroke="#8390a7"/><YAxis stroke="#8390a7" tickFormatter={v=>'$'+v}/><Tooltip formatter={(v:any)=>fmt(Number(v))}/><Area type="monotone" dataKey="value" stroke="#60a5fa" fill="url(#g)"/></AreaChart></ResponsiveContainer></div></section>}
+  {tab==='historial'&&<section className="panel"><div className="panelhead"><div><h2>Historial</h2><p className="muted">Operaciones simuladas</p></div></div>{trades.map(t=><div className="trade" key={t.id}><div className={t.side==='COMPRA'?'buyicon':'sellicon'}>{t.side==='COMPRA'?<ArrowDownRight/>:<ArrowUpRight/>}</div><div><b>{t.side} {t.symbol}</b><small>{new Date(t.time).toLocaleString('es-UY')} · {t.reason}</small></div><strong>{fmt(t.price*t.qty)}</strong></div>)}{!trades.length&&<p className="muted">No hay operaciones registradas.</p>}</section>}
+  <section className="panel settings"><div><h2>Configuración</h2><p className="muted">Capital virtual inicial (USD)</p></div><div className="settingrow"><input type="number" min="50" max="100000" value={capital} onChange={e=>setCapital(Math.max(50,Number(e.target.value)))}/><button className="reset" onClick={reset}><RotateCcw size={15}/> Reiniciar simulación</button></div></section>
+  <section className="panel botpanel"><div className="panelhead"><div><h2>Bot EMA 9/21 + RSI 14</h2><p className="muted">Señales evaluadas al cierre de cada vela de 15 minutos</p></div><span className={autoEnabled?'boton':'botoff'}>{autoEnabled?'BOT ACTIVO':'BOT PAUSADO'}</span></div><p className="muted">Compra: cruce alcista EMA 9/21 y RSI 45–68. Venta: cruce bajista o RSI ≥ 76. Stop loss 3%, take profit 6%, máximo 20% del equity por activo y corte global al -15% desde el máximo.</p><button className={autoEnabled?'pausebot':'startbot'} disabled={assets.length!==symbols.length||!!error} onClick={()=>setAutoEnabled(v=>!v)}>{autoEnabled?'Pausar bot':'Activar bot simulado'}</button><h3>Registro de decisiones</h3>{decisions.slice(0,8).map((decision,i)=><p className="decision" key={i}>{decision}</p>)}{!decisions.length&&<p className="muted">Todavía no hay decisiones registradas.</p>}</section>
+  <footer><ShieldCheck size={16}/><span>Modo educativo. Nunca se ejecutan órdenes reales. Datos públicos; el bot funciona mientras la aplicación está abierta. No es asesoramiento financiero.</span></footer>
  </main>;
 }
