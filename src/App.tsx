@@ -12,6 +12,19 @@ const read = <T,>(key:string, fallback:T):T => { try { const value=localStorage.
 function ema(values:number[], period:number) { if(values.length<period)return 0; const k=2/(period+1); let value=values.slice(0,period).reduce((a,b)=>a+b,0)/period; for(const item of values.slice(period)) value=item*k+value*(1-k); return value; }
 function rsi(values:number[], period=14) { if(values.length<=period)return 50; let gains=0,losses=0; for(let i=values.length-period;i<values.length;i++){const diff=values[i]-values[i-1];if(diff>0)gains+=diff;else losses-=diff;} if(losses===0)return 100; return 100-100/(1+gains/losses); }
 
+type BacktestResult={symbol:string;trades:number;wins:number;winRate:number;returnPct:number;maxDrawdown:number;endingEquity:number;bars:number};
+function runBacktest(symbol:string,prices:number[],initial=500):BacktestResult {
+ let cash=initial,qty=0,entry=0,peak=initial,maxDrawdown=0,wins=0,closed=0;
+ for(let i=30;i<prices.length;i++){
+  const history=prices.slice(0,i+1),prev=prices.slice(0,i),fast=ema(history,9),slow=ema(history,21),fastPrev=ema(prev,9),slowPrev=ema(prev,21),strength=rsi(history,14),price=prices[i];
+  const equity=cash+qty*price; peak=Math.max(peak,equity); maxDrawdown=Math.max(maxDrawdown,(peak-equity)/peak*100);
+  if(equity<=peak*.85){if(qty>0){const fill=price*.9995,fee=fill*qty*.001;cash+=fill*qty-fee;closed++;qty=0;}break;}
+  if(qty>0&&(price<=entry*.97||price>=entry*1.06||(fastPrev>=slowPrev&&fast<slow)||strength>=76)){const fill=price*.9995,fee=fill*qty*.001,pnl=(fill-entry)*qty-fee;cash+=fill*qty-fee;if(pnl>0)wins++;closed++;qty=0;entry=0;}
+  else if(qty===0&&fastPrev<=slowPrev&&fast>slow&&strength>=45&&strength<=68){const fill=price*1.0005,spend=Math.min(cash*.2,cash),buyQty=spend/(fill*1.001);if(buyQty>0){cash-=fill*buyQty+fill*buyQty*.001;qty=buyQty;entry=fill;}}
+ }
+ const endingEquity=cash+qty*(prices[prices.length-1]||0);peak=Math.max(peak,endingEquity);maxDrawdown=Math.max(maxDrawdown,(peak-endingEquity)/peak*100);
+ return {symbol,trades:closed,wins,winRate:closed?wins/closed*100:0,returnPct:(endingEquity/initial-1)*100,maxDrawdown,endingEquity,bars:prices.length};
+}
 export default function App() {
  const [capital,setCapital]=useState<number>(()=>read('cl-capital',500));
  const [cash,setCash]=useState<number>(()=>read('cl-cash',500));
@@ -26,6 +39,7 @@ export default function App() {
  const [peak,setPeak]=useState<number>(()=>read('cl-peak',500));
  const [processed,setProcessed]=useState<Record<string,number>>(()=>read('cl-processed',{}));
  const [decisions,setDecisions]=useState<string[]>(()=>read('cl-decisions',[]));
+ const [backtestResults,setBacktestResults]=useState<BacktestResult[]>([]);
 
  useEffect(()=>{
   localStorage.setItem('cl-capital',JSON.stringify(capital));
@@ -95,6 +109,7 @@ export default function App() {
   }
  },[assets,autoEnabled]);
 
+ function startBacktest(){if(assets.length!==symbols.length)return;setBacktestResults(assets.map(a=>runBacktest(a.symbol,a.history,capital)));}
  const priceFor=(symbol:string)=>assets.find(a=>a.symbol===symbol)?.price||0;
  return <main className="shell">
   <header><div className="brand"><div className="brandicon"><Activity/></div><div><b>CryptoLab</b><small>PAPER TRADING LAB</small></div></div><div className="status"><span className="dot"/> SIMULACIÓN ACTIVA</div></header>
@@ -105,6 +120,7 @@ export default function App() {
   {tab==='cartera'&&<section className="panel"><div className="panelhead"><div><h2>Tu cartera virtual</h2><p className="muted">Posiciones abiertas a precio de mercado</p></div></div>{Object.entries(positions).filter(([,p])=>p.qty>0).map(([symbol,p])=><div className="holding" key={symbol}><b>{symbol}</b><span>{p.qty.toFixed(6)}</span><span>{fmt(p.avg)} promedio</span><strong>{fmt(p.qty*priceFor(symbol))}</strong></div>)}{!Object.values(positions).some(p=>p.qty>0)&&<p className="muted">Todavía no hay posiciones abiertas.</p>}<div className="chart"><h3>Evolución estimada</h3><ResponsiveContainer width="100%" height={220}><AreaChart data={chart}><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#60a5fa" stopOpacity={.3}/><stop offset="100%" stopColor="#60a5fa" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#263249" strokeDasharray="3 3"/><XAxis dataKey="time" stroke="#8390a7"/><YAxis stroke="#8390a7" tickFormatter={v=>'$'+v}/><Tooltip formatter={(v:any)=>fmt(Number(v))}/><Area type="monotone" dataKey="value" stroke="#60a5fa" fill="url(#g)"/></AreaChart></ResponsiveContainer></div></section>}
   {tab==='historial'&&<section className="panel"><div className="panelhead"><div><h2>Historial</h2><p className="muted">Operaciones simuladas</p></div></div>{trades.map(t=><div className="trade" key={t.id}><div className={t.side==='COMPRA'?'buyicon':'sellicon'}>{t.side==='COMPRA'?<ArrowDownRight/>:<ArrowUpRight/>}</div><div><b>{t.side} {t.symbol}</b><small>{new Date(t.time).toLocaleString('es-UY')} · {t.reason}</small></div><strong>{fmt(t.price*t.qty)}</strong></div>)}{!trades.length&&<p className="muted">No hay operaciones registradas.</p>}</section>}
   <section className="panel settings"><div><h2>Configuración</h2><p className="muted">Capital virtual inicial (USD)</p></div><div className="settingrow"><input type="number" min="50" max="100000" value={capital} onChange={e=>setCapital(Math.max(50,Number(e.target.value)))}/><button className="reset" onClick={reset}><RotateCcw size={15}/> Reiniciar simulación</button></div></section>
+  <section className="panel backtest"><div className="panelhead"><div><h2>Backtesting histórico</h2><p className="muted">Prueba EMA 9/21 + RSI 14 sobre velas cerradas disponibles · sin órdenes reales</p></div><button className="startbot" disabled={assets.length!==symbols.length} onClick={startBacktest}>Ejecutar prueba</button></div><p className="muted">Simulación independiente por activo con capital virtual de {fmt(capital)} por activo, comisión 0,10%, deslizamiento 0,05%, stop 3%, objetivo 6%, exposición máxima 20% y corte de drawdown 15%.</p>{backtestResults.length>0&&<div className="btgrid">{backtestResults.map(result=><div className="btcard" key={result.symbol}><b>{result.symbol}</b><strong className={result.returnPct>=0?"positive":"negative"}>{result.returnPct>=0?"+":""}{result.returnPct.toFixed(2)}%</strong><small>{result.trades} operaciones · {result.winRate.toFixed(0)}% ganadoras</small><small>Drawdown máx. {result.maxDrawdown.toFixed(2)}%</small><small>Capital final {fmt(result.endingEquity)}</small><small>{result.bars} velas de 15 min</small></div>)}</div>}</section>
   <section className="panel botpanel"><div className="panelhead"><div><h2>Bot EMA 9/21 + RSI 14</h2><p className="muted">Señales evaluadas al cierre de cada vela de 15 minutos</p></div><span className={autoEnabled?'boton':'botoff'}>{autoEnabled?'BOT ACTIVO':'BOT PAUSADO'}</span></div><p className="muted">Compra: cruce alcista EMA 9/21 y RSI 45–68. Venta: cruce bajista o RSI ≥ 76. Stop loss 3%, take profit 6%, máximo 20% del equity por activo y corte global al -15% desde el máximo.</p><button className={autoEnabled?'pausebot':'startbot'} disabled={assets.length!==symbols.length||!!error} onClick={()=>setAutoEnabled(v=>!v)}>{autoEnabled?'Pausar bot':'Activar bot simulado'}</button><h3>Registro de decisiones</h3>{decisions.slice(0,8).map((decision,i)=><p className="decision" key={i}>{decision}</p>)}{!decisions.length&&<p className="muted">Todavía no hay decisiones registradas.</p>}</section>
   <footer><ShieldCheck size={16}/><span>Modo educativo. Nunca se ejecutan órdenes reales. Datos públicos; el bot funciona mientras la aplicación está abierta. No es asesoramiento financiero.</span></footer>
  </main>;
