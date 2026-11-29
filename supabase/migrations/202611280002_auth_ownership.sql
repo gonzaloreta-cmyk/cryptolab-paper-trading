@@ -13,7 +13,17 @@ alter table public.paper_state drop constraint if exists paper_state_pkey;
 alter table public.paper_state drop constraint if exists paper_state_id_check;
 alter table public.paper_state alter column id drop default;
 alter table public.paper_state alter column id drop not null;
-alter table public.paper_state add constraint paper_state_user_id_key unique (user_id);
+do $
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'paper_state_user_id_key'
+      and conrelid = 'public.paper_state'::regclass
+  ) then
+    alter table public.paper_state
+      add constraint paper_state_user_id_key unique (user_id);
+  end if;
+end $;
 
 -- State is private to its owner. Service-role workers bypass RLS.
 drop policy if exists "Users can read own paper state" on public.paper_state;
