@@ -13,6 +13,7 @@ function ema(values:number[], period:number) { if(values.length<period)return 0;
 function rsi(values:number[], period=14) { if(values.length<=period)return 50; let gains=0,losses=0; for(let i=values.length-period;i<values.length;i++){const diff=values[i]-values[i-1];if(diff>0)gains+=diff;else losses-=diff;} if(losses===0)return 100; return 100-100/(1+gains/losses); }
 
 type BacktestResult={symbol:string;trades:number;wins:number;winRate:number;returnPct:number;maxDrawdown:number;endingEquity:number;bars:number};
+type PortfolioResult={trades:number;wins:number;winRate:number;returnPct:number;maxDrawdown:number;endingEquity:number;bars:number};
 function runBacktest(symbol:string,prices:number[],initial=500):BacktestResult {
  let cash=initial,qty=0,entry=0,peak=initial,maxDrawdown=0,wins=0,closed=0;
  for(let i=30;i<prices.length;i++){
@@ -24,6 +25,22 @@ function runBacktest(symbol:string,prices:number[],initial=500):BacktestResult {
  }
  const endingEquity=cash+qty*(prices[prices.length-1]||0);peak=Math.max(peak,endingEquity);maxDrawdown=Math.max(maxDrawdown,(peak-endingEquity)/peak*100);
  return {symbol,trades:closed,wins,winRate:closed?wins/closed*100:0,returnPct:(endingEquity/initial-1)*100,maxDrawdown,endingEquity,bars:prices.length};
+}
+function runPortfolioBacktest(series:Record<string,number[]>,initial=500):PortfolioResult {
+ const names=Object.keys(series),length=Math.min(...names.map(n=>series[n].length));
+ let cash=initial,peak=initial,maxDrawdown=0,closed=0,wins=0;
+ const pos:Record<string,{qty:number;entry:number}>={}; for(const n of names)pos[n]={qty:0,entry:0};
+ for(let i=30;i<length;i++){
+  const equity=cash+names.reduce((sum,n)=>sum+pos[n].qty*series[n][i],0); peak=Math.max(peak,equity); maxDrawdown=Math.max(maxDrawdown,(peak-equity)/peak*100);
+  if(equity<=peak*.85){for(const n of names){const p=pos[n],price=series[n][i];if(p.qty>0){const fill=price*.9995;cash+=fill*p.qty*.999;closed++;p.qty=0;}}break;}
+  for(const n of names){const prices=series[n],price=prices[i],p=pos[n],hist=prices.slice(0,i+1),prev=prices.slice(0,i);
+   const fast=ema(hist,9),slow=ema(hist,21),fastPrev=ema(prev,9),slowPrev=ema(prev,21),strength=rsi(hist,14);
+   if(p.qty>0&&(price<=p.entry*.97||price>=p.entry*1.06||(fastPrev>=slowPrev&&fast<slow)||strength>=76)){const fill=price*.9995,proceeds=fill*p.qty*.999,cost=p.entry*p.qty*1.001;if(proceeds-cost>0)wins++;cash+=proceeds;closed++;p.qty=0;p.entry=0;}
+   else if(p.qty===0&&fastPrev<=slowPrev&&fast>slow&&strength>=45&&strength<=68){const current=cash+names.reduce((sum,k)=>sum+pos[k].qty*series[k][i],0),allocation=Math.min(initial*.2,cash,current*.2),fill=price*1.0005,qty=allocation/(fill*1.001);if(qty>0){cash-=fill*qty*1.001;p.qty=qty;p.entry=fill;}}
+  }
+ }
+ const last=length-1,endingEquity=cash+names.reduce((sum,n)=>sum+pos[n].qty*series[n][last],0);peak=Math.max(peak,endingEquity);maxDrawdown=Math.max(maxDrawdown,(peak-endingEquity)/peak*100);
+ return {trades:closed,wins,winRate:closed?wins/closed*100:0,returnPct:(endingEquity/initial-1)*100,maxDrawdown,endingEquity,bars:length};
 }
 export default function App() {
  const [capital,setCapital]=useState<number>(()=>read('cl-capital',500));
@@ -40,6 +57,9 @@ export default function App() {
  const [processed,setProcessed]=useState<Record<string,number>>(()=>read('cl-processed',{}));
  const [decisions,setDecisions]=useState<string[]>(()=>read('cl-decisions',[]));
  const [backtestResults,setBacktestResults]=useState<BacktestResult[]>([]);
+ const [portfolioBacktest,setPortfolioBacktest]=useState<PortfolioResult|null>(null);
+ const [backtestBusy,setBacktestBusy]=useState(false);
+ const [backtestError,setBacktestError]=useState('');
 
  useEffect(()=>{
   localStorage.setItem('cl-capital',JSON.stringify(capital));
@@ -109,7 +129,7 @@ export default function App() {
   }
  },[assets,autoEnabled]);
 
- function startBacktest(){if(assets.length!==symbols.length)return;setBacktestResults(assets.map(a=>runBacktest(a.symbol,a.history,capital)));}
+ async function startBacktest(){if(assets.length!==symbols.length||backtestBusy)return;setBacktestBusy(true);setBacktestError('');setBacktestResults([]);setPortfolioBacktest(null);try{const series:Record<string,number[]>={};for(const symbol of symbols){const response=await fetch('/api/history?symbol='+symbol);if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.error||'No se pudo descargar el histórico de '+symbol+' (HTTP '+response.status+')');}const payload=await response.json();const candles:Candle[]=payload.candles;if(!Array.isArray(candles)||candles.length<500)throw new Error('Histórico insuficiente para '+symbol);series[symbol.replace('USDT','')]=candles.slice(0,-1).map(c=>Number(c.close));}setBacktestResults(Object.entries(series).map(([symbol,prices])=>runBacktest(symbol,prices,capital)));setPortfolioBacktest(runPortfolioBacktest(series,capital));}catch(e:any){setBacktestError(e?.message||'Falló la prueba histórica.');}finally{setBacktestBusy(false);}}
  const priceFor=(symbol:string)=>assets.find(a=>a.symbol===symbol)?.price||0;
  return <main className="shell">
   <header><div className="brand"><div className="brandicon"><Activity/></div><div><b>CryptoLab</b><small>PAPER TRADING LAB</small></div></div><div className="status"><span className="dot"/> SIMULACIÓN ACTIVA</div></header>
