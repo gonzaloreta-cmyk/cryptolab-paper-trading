@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createClient, type Session } from '@supabase/supabase-js';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
@@ -6,7 +6,7 @@ const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-export default function AuthGate({ children }: { children: React.ReactNode }) {
+export default function AuthGate({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState('');
@@ -37,7 +37,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   }
 
   if (loading) return <div className="auth-screen"><div className="auth-card">Verificando acceso seguro…</div></div>;
-  if (session) return <>{children}</>;
+  if (session) return <><button className="auth-signout" onClick={() => void supabase.auth.signOut()}>Cerrar sesión</button>{children}</>;
 
   return <main className="auth-screen">
     <form className="auth-card" onSubmit={submit}>
