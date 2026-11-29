@@ -28,12 +28,21 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     event.preventDefault();
     setBusy(true);
     setMessage('');
-    const result = mode === 'login'
-      ? await supabase.auth.signInWithPassword({ email: email.trim(), password })
-      : await supabase.auth.signUp({ email: email.trim(), password });
-    setBusy(false);
-    if (result.error) setMessage(result.error.message);
-    else if (mode === 'signup' && !result.data.session) setMessage('Cuenta creada. Revisá tu correo para confirmar el registro.');
+    try {
+      const result = mode === 'login'
+        ? await supabase.auth.signInWithPassword({ email: email.trim(), password })
+        : await supabase.auth.signUp({
+            email: email.trim(),
+            password,
+            options: { emailRedirectTo: `${window.location.origin}/` },
+          });
+      if (result.error) setMessage(result.error.message);
+      else if (mode === 'signup' && !result.data.session) setMessage('Cuenta creada. Revisá tu correo para confirmar el registro. El enlace volverá a esta aplicación.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'No se pudo completar la autenticación.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (loading) return <div className="auth-screen"><div className="auth-card">Verificando acceso seguro…</div></div>;
