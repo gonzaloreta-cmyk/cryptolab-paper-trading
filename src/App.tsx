@@ -68,7 +68,8 @@ function compareStrategies(symbol:string,prices:number[],initial:number):Variant
  const buyHold=prices[split]>0?((prices[end-1]*.999)/(prices[split]*1.001)-1)*100:0;
  return variants.map(v=>{const train=simulateVariant(prices,initial,201,split,v.fast,v.slow,v.min,v.max,v.trend);const test=simulateVariant(prices,initial,split,end,v.fast,v.slow,v.min,v.max,v.trend);return {name:v.name,symbol,trainReturn:train.returnPct,testReturn:test.returnPct,testDrawdown:test.maxDrawdown,testTrades:test.trades,testWinRate:test.winRate,buyHold};});
 }
-\nexport default function App() {
+
+export default function App() {
  const [capital,setCapital]=useState<number>(()=>read('cl-capital',500));
  const [cash,setCash]=useState<number>(()=>read('cl-cash',500));
  const [positions,setPositions]=useState<Record<string,Position>>(()=>read('cl-pos',{}));
@@ -85,7 +86,8 @@ function compareStrategies(symbol:string,prices:number[],initial:number):Variant
  const [backtestResults,setBacktestResults]=useState<BacktestResult[]>([]);
  const [portfolioBacktest,setPortfolioBacktest]=useState<PortfolioResult|null>(null);
  const [backtestBusy,setBacktestBusy]=useState(false);
- const [backtestError,setBacktestError]=useState('');\n const [variantResults,setVariantResults]=useState<VariantMetric[]>([]);
+ const [backtestError,setBacktestError]=useState('');
+ const [variantResults,setVariantResults]=useState<VariantMetric[]>([]);
 
  useEffect(()=>{
   localStorage.setItem('cl-capital',JSON.stringify(capital));
