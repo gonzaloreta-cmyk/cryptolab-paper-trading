@@ -97,7 +97,23 @@ export default function App() {
  const [cloudError,setCloudError]=useState('');
  const [userId,setUserId]=useState<string|null>(null);
 
- useEffect(()=>{ let active=true; (async()=>{ const {data:{user},error:userError}=await supabase.auth.getUser(); if(userError||!user){if(active){setCloudError('No se pudo verificar la sesión.');}return;} const uid=user.id; const [stateResult,tradesResult]=await Promise.all([supabase.from('paper_state').select('*').eq('user_id',uid).maybeSingle(),supabase.from('paper_trades').select('*').eq('user_id',uid).order('executed_at',{ascending:false})]); if(!active)return; if(stateResult.error||tradesResult.error){setCloudError(stateResult.error?.message||tradesResult.error?.message||'Error leyendo Supabase.');return;} const s=stateResult.data; if(s){setCapital(Number(s.capital));setCash(Number(s.cash));setPositions(s.positions||{});setPeak(Number(s.peak));setAutoEnabled(false);setProcessed(s.processed||{});setDecisions(s.decisions||[]);} else {setCapital(500);setCash(500);setPositions({});setPeak(500);setAutoEnabled(false);setProcessed({});setDecisions([]);} const loaded:Trade[]=(tradesResult.data||[]).map((t:any)=>({id:t.id,symbol:t.symbol,side:t.side,price:Number(t.price),qty:Number(t.qty),fee:Number(t.fee),time:t.executed_at,reason:t.reason||''}));setTrades(loaded);setUserId(uid);setCloudReady(true); })(); return()=>{active=false;}; },[]);
+ useEffect(()=>{ let active=true; (async()=>{ const {data:{user},error:userError}=await supabase.auth.getUser(); if(userError||!user){if(active){setCloudError('No se pudo verificar la sesión.');}return;} const uid=user.id; const [stateResult,tradesResult]=await Promise.all([supabase.from('paper_state').select('*').eq('user_id',uid).maybeSingle(),supabase.from('paper_trades').select('*').eq('user_id',uid).order('executed_at',{ascending:false})]); if(!active)return; if(stateResult.error||tradesResult.error){setCloudError(stateResult.error?.message||tradesResult.error?.message||'Error leyendo Supabase.');return;} const s=stateResult.data; if(s){setCapital(Number(s.capital));setCash(Number(s.cash));setPositions(s.positions||{});setPeak(Number(s.peak));setAutoEnabled(false);setProcessed(s.processed||{});setDecisions(s.decisions||[]);} else {setCapital(500);setCash(500);setPositions({});setPeak(500);setAutoEnabled(false);setProcessed({});setDecisions([]);} let remoteRows:any[]=tradesResult.data||[];
+  // One-time recovery path for legacy browser history when the cloud table is still empty.
+  if(remoteRows.length===0){
+   try{
+    const legacyRaw=localStorage.getItem('cl-trades');
+    const legacy=legacyRaw?JSON.parse(legacyRaw):[];
+    if(Array.isArray(legacy)&&legacy.length){
+     const rows=legacy.filter((t:any)=>t&&typeof t.id==='string'&&['BTC','ETH','SOL','BNB','XRP'].includes(t.symbol)&&['COMPRA','VENTA'].includes(t.side)&&Number(t.price)>0&&Number(t.qty)>0&&Number(t.fee)>=0&&t.time).map((t:any)=>({id:t.id,user_id:uid,symbol:t.symbol,side:t.side,price:Number(t.price),qty:Number(t.qty),fee:Number(t.fee),executed_at:t.time,reason:String(t.reason||'Recuperada desde el historial local')}));
+     if(rows.length){
+      const {data:migrated,error:migrationError}=await supabase.from('paper_trades').upsert(rows,{onConflict:'id'}).select('*');
+      if(migrationError){setCloudError('No se pudo recuperar el historial local: '+migrationError.message);return;}
+      remoteRows=migrated||rows;
+     }
+    }
+   }catch(migrationError:any){setCloudError('No se pudo leer el historial local: '+(migrationError?.message||'formato inválido'));return;}
+  }
+  const loaded:Trade[]=remoteRows.map((t:any)=>({id:t.id,symbol:t.symbol,side:t.side,price:Number(t.price),qty:Number(t.qty),fee:Number(t.fee),time:t.executed_at,reason:t.reason||''}));setTrades(loaded);setUserId(uid);setCloudReady(true); })(); return()=>{active=false;}; },[]);
 
  useEffect(()=>{ if(!cloudReady||!userId)return; const timer=setTimeout(async()=>{const {error:e}=await supabase.from('paper_state').upsert({user_id:userId,capital,cash,positions,peak,auto_enabled:false,processed,decisions,updated_at:new Date().toISOString()},{onConflict:'user_id'}); if(e){setCloudError('No se pudo guardar la cartera: '+e.message);return;} if(trades.length){const rows=trades.map(t=>({id:t.id,user_id:userId,symbol:t.symbol,side:t.side,price:t.price,qty:t.qty,fee:t.fee,executed_at:t.time,reason:t.reason}));const {error:te}=await supabase.from('paper_trades').upsert(rows,{onConflict:'id'});if(te)setCloudError('No se pudo guardar el historial: '+te.message);} },700);return()=>clearTimeout(timer);},[cloudReady,userId,capital,cash,positions,peak,processed,decisions,trades]);
 
