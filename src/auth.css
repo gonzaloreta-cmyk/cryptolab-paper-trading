@@ -5,3 +5,5 @@
 .auth-card h1{margin:16px 0 0;font-size:26px}.auth-card p{margin:0 0 10px;color:#aab6cc;font-size:14px}
 .auth-card label{font-size:13px;color:#aab6cc}.auth-card input{width:100%;padding:13px;border:1px solid #34425b;border-radius:9px;background:#0b1020;color:#fff;font:inherit}
 .auth-card button{padding:13px;border:0;border-radius:9px;background:#3b82f6;color:white;font-weight:700;cursor:pointer}.auth-card button:disabled{opacity:.6}.auth-card .auth-switch{background:transparent;color:#93c5fd}.auth-message{padding:10px;border-radius:8px;background:#1e293b}
+
+.auth-signout{position:fixed;z-index:1000;top:12px;right:12px;padding:8px 12px;border:1px solid #34425b;border-radius:8px;background:#111a2d;color:#e8eefb;font-size:12px;cursor:pointer}
