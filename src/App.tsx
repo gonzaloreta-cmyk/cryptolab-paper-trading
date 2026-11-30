@@ -9,7 +9,6 @@ type Position = { qty:number; avg:number };
 type Trade = { id:string; symbol:string; side:'COMPRA'|'VENTA'; price:number; qty:number; fee:number; time:string; reason:string };
 const symbols = ['BTCUSDT','ETHUSDT','SOLUSDT','BNBUSDT','XRPUSDT'];
 const fmt = (n:number) => new Intl.NumberFormat('es-UY',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(n);
-const read = <T,>(key:string, fallback:T):T => { try { const value=localStorage.getItem(key); return value ? JSON.parse(value) as T : fallback; } catch { return fallback; } };
 function ema(values:number[], period:number) { if(values.length<period)return 0; const k=2/(period+1); let value=values.slice(0,period).reduce((a,b)=>a+b,0)/period; for(const item of values.slice(period)) value=item*k+value*(1-k); return value; }
 function rsi(values:number[], period=14) { if(values.length<=period)return 50; let gains=0,losses=0; for(let i=values.length-period;i<values.length;i++){const diff=values[i]-values[i-1];if(diff>0)gains+=diff;else losses-=diff;} if(losses===0)return 100; return 100-100/(1+gains/losses); }
 
@@ -76,19 +75,19 @@ function compareStrategies(symbol:string,prices:number[],initial:number):Variant
  });
 }
 export default function App() {
- const [capital,setCapital]=useState<number>(()=>read('cl-capital',500));
- const [cash,setCash]=useState<number>(()=>read('cl-cash',500));
- const [positions,setPositions]=useState<Record<string,Position>>(()=>read('cl-pos',{}));
- const [trades,setTrades]=useState<Trade[]>(()=>read('cl-trades',[]));
+ const [capital,setCapital]=useState<number>(500);
+ const [cash,setCash]=useState<number>(500);
+ const [positions,setPositions]=useState<Record<string,Position>>({});
+ const [trades,setTrades]=useState<Trade[]>([]);
  const [assets,setAssets]=useState<Asset[]>([]);
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  const [marketSource,setMarketSource]=useState('—');
  const [tab,setTab]=useState('mercado');
- const [autoEnabled,setAutoEnabled]=useState<boolean>(()=>read('cl-auto',false));
- const [peak,setPeak]=useState<number>(()=>read('cl-peak',500));
- const [processed,setProcessed]=useState<Record<string,number>>(()=>read('cl-processed',{}));
- const [decisions,setDecisions]=useState<string[]>(()=>read('cl-decisions',[]));
+ const [autoEnabled,setAutoEnabled]=useState<boolean>(false);
+ const [peak,setPeak]=useState<number>(500);
+ const [processed,setProcessed]=useState<Record<string,number>>({});
+ const [decisions,setDecisions]=useState<string[]>([]);
  const [backtestResults,setBacktestResults]=useState<BacktestResult[]>([]);
  const [portfolioBacktest,setPortfolioBacktest]=useState<PortfolioResult|null>(null);
  const [backtestBusy,setBacktestBusy]=useState(false);
@@ -97,21 +96,29 @@ export default function App() {
  const [cloudReady,setCloudReady]=useState(false);
  const [cloudError,setCloudError]=useState('');
  const [userId,setUserId]=useState<string|null>(null);
+ const [tradeSaving,setTradeSaving]=useState(false);
 
- useEffect(()=>{ let active=true; (async()=>{ const {data:{user},error:userError}=await supabase.auth.getUser(); if(userError||!user){if(active){setCloudError('No se pudo verificar la sesión.');}return;} const uid=user.id; const [stateResult,tradesResult]=await Promise.all([supabase.from('paper_state').select('*').eq('user_id',uid).maybeSingle(),supabase.from('paper_trades').select('*').eq('user_id',uid).order('executed_at',{ascending:false})]); if(!active)return; if(stateResult.error||tradesResult.error){setCloudError(stateResult.error?.message||tradesResult.error?.message||'Error leyendo Supabase.');return;} const s=stateResult.data; if(s){setCapital(Number(s.capital));setCash(Number(s.cash));setPositions(s.positions||{});setPeak(Number(s.peak));setAutoEnabled(false);setProcessed(s.processed||{});setDecisions(s.decisions||[]);} else {setCapital(500);setCash(500);setPositions({});setPeak(500);setAutoEnabled(false);setProcessed({});setDecisions([]);} const loaded:Trade[]=(tradesResult.data||[]).map((t:any)=>({id:t.id,symbol:t.symbol,side:t.side,price:Number(t.price),qty:Number(t.qty),fee:Number(t.fee),time:t.executed_at,reason:t.reason||''}));setTrades(loaded);setUserId(uid);setCloudReady(true); })(); return()=>{active=false;}; },[]);
+ useEffect(()=>{ let active=true; (async()=>{ const {data:{user},error:userError}=await supabase.auth.getUser(); if(userError||!user){if(active){setCloudError('No se pudo verificar la sesión.');}return;} const uid=user.id; const [stateResult,tradesResult]=await Promise.all([supabase.from('paper_state').select('*').eq('user_id',uid).maybeSingle(),supabase.from('paper_trades').select('*').eq('user_id',uid).order('executed_at',{ascending:false})]); if(!active)return; if(stateResult.error||tradesResult.error){setCloudError(stateResult.error?.message||tradesResult.error?.message||'Error leyendo Supabase.');return;} const s=stateResult.data; if(s){setCapital(Number(s.capital));setCash(Number(s.cash));setPositions(s.positions||{});setPeak(Number(s.peak));setAutoEnabled(false);setProcessed(s.processed||{});setDecisions(s.decisions||[]);} else {setCapital(500);setCash(500);setPositions({});setPeak(500);setAutoEnabled(false);setProcessed({});setDecisions([]);} let remoteRows:any[]=tradesResult.data||[];
+  // One-time recovery path for legacy browser history when the cloud table is still empty.
+  if(remoteRows.length===0){
+   try{
+    const legacyRaw=localStorage.getItem('cl-trades');
+    const legacy=legacyRaw?JSON.parse(legacyRaw):[];
+    if(Array.isArray(legacy)&&legacy.length){
+     const rows=legacy.filter((t:any)=>t&&typeof t.id==='string'&&['BTC','ETH','SOL','BNB','XRP'].includes(t.symbol)&&['COMPRA','VENTA'].includes(t.side)&&Number(t.price)>0&&Number(t.qty)>0&&Number(t.fee)>=0&&t.time).map((t:any)=>({id:t.id,user_id:uid,symbol:t.symbol,side:t.side,price:Number(t.price),qty:Number(t.qty),fee:Number(t.fee),executed_at:t.time,reason:String(t.reason||'Recuperada desde el historial local')}));
+     if(rows.length){
+      const {data:migrated,error:migrationError}=await supabase.from('paper_trades').upsert(rows,{onConflict:'id'}).select('*');
+      if(migrationError){setCloudError('No se pudo recuperar el historial local: '+migrationError.message);return;}
+      remoteRows=migrated||rows;
+     }
+    }
+   }catch(migrationError:any){setCloudError('No se pudo leer el historial local: '+(migrationError?.message||'formato inválido'));return;}
+  }
+  const loaded:Trade[]=remoteRows.map((t:any)=>({id:t.id,symbol:t.symbol,side:t.side,price:Number(t.price),qty:Number(t.qty),fee:Number(t.fee),time:t.executed_at,reason:t.reason||''}));setTrades(loaded);setUserId(uid);setCloudReady(true); })(); return()=>{active=false;}; },[]);
 
  useEffect(()=>{ if(!cloudReady||!userId)return; const timer=setTimeout(async()=>{const {error:e}=await supabase.from('paper_state').upsert({user_id:userId,capital,cash,positions,peak,auto_enabled:false,processed,decisions,updated_at:new Date().toISOString()},{onConflict:'user_id'}); if(e){setCloudError('No se pudo guardar la cartera: '+e.message);return;} if(trades.length){const rows=trades.map(t=>({id:t.id,user_id:userId,symbol:t.symbol,side:t.side,price:t.price,qty:t.qty,fee:t.fee,executed_at:t.time,reason:t.reason}));const {error:te}=await supabase.from('paper_trades').upsert(rows,{onConflict:'id'});if(te)setCloudError('No se pudo guardar el historial: '+te.message);} },700);return()=>clearTimeout(timer);},[cloudReady,userId,capital,cash,positions,peak,processed,decisions,trades]);
 
- useEffect(()=>{
-  localStorage.setItem('cl-capital',JSON.stringify(capital));
-  localStorage.setItem('cl-cash',JSON.stringify(cash));
-  localStorage.setItem('cl-pos',JSON.stringify(positions));
-  localStorage.setItem('cl-trades',JSON.stringify(trades));
-  localStorage.setItem('cl-auto',JSON.stringify(autoEnabled));
-  localStorage.setItem('cl-peak',JSON.stringify(peak));
-  localStorage.setItem('cl-processed',JSON.stringify(processed));
-  localStorage.setItem('cl-decisions',JSON.stringify(decisions));
- },[capital,cash,positions,trades,autoEnabled,peak,processed,decisions]);
+
 
  async function refresh() {
   setBusy(true); setError('');
@@ -139,17 +146,43 @@ export default function App() {
  const pnl=equity-capital;
  const chart=useMemo(()=>trades.slice().reverse().reduce((points,t)=>{const previous=points[points.length-1]?.value??capital;const delta=t.side==='VENTA'?t.price*t.qty-t.fee:-(t.price*t.qty+t.fee);return [...points,{time:new Date(t.time).toLocaleTimeString('es-UY',{hour:'2-digit',minute:'2-digit'}),value:previous+delta}];},[{time:'Inicio',value:capital}]),[trades,capital]);
 
- function execute(symbol:string,side:'COMPRA'|'VENTA',price:number,reason:string) {
+ async function execute(symbol:string,side:'COMPRA'|'VENTA',price:number,reason:string) {
+  if(tradeSaving||!userId||!cloudReady)return;
   const position=positions[symbol]||{qty:0,avg:0};
   const fill=price*(side==='COMPRA'?1.0005:0.9995);
   const qty=side==='COMPRA'?Math.min((cash*.2)/(fill*1.001),cash/(fill*1.001)):position.qty;
   if(qty<=0)return;
   const fee=fill*qty*.001;
-  if(side==='COMPRA'){setCash(v=>v-fill*qty-fee);setPositions(v=>({...v,[symbol]:{qty:position.qty+qty,avg:(position.avg*position.qty+fill*qty)/(position.qty+qty)}}));}
-  else {setCash(v=>v+fill*qty-fee);setPositions(v=>({...v,[symbol]:{qty:0,avg:0}}));}
-  setTrades(v=>[{id:crypto.randomUUID(),symbol,side,price:fill,qty,fee,time:new Date().toISOString(),reason},...v]);
+  const trade:Trade={id:crypto.randomUUID(),symbol,side,price:fill,qty,fee,time:new Date().toISOString(),reason};
+  setTradeSaving(true);
+  setCloudError('');
+  try {
+   const {error:saveError}=await supabase.from('paper_trades').insert({
+    id:trade.id,user_id:userId,symbol:trade.symbol,side:trade.side,price:trade.price,
+    qty:trade.qty,fee:trade.fee,executed_at:trade.time,reason:trade.reason
+   });
+   if(saveError)throw saveError;
+   if(side==='COMPRA'){
+    setCash(v=>v-fill*qty-fee);
+    setPositions(v=>({...v,[symbol]:{qty:position.qty+qty,avg:(position.avg*position.qty+fill*qty)/(position.qty+qty)}}));
+   } else {
+    setCash(v=>v+fill*qty-fee);
+    setPositions(v=>({...v,[symbol]:{qty:0,avg:0}}));
+   }
+   setTrades(v=>[trade,...v]);
+  } catch(saveError:any) {
+   setCloudError('La operación no se ejecutó porque no pudo guardarse en la nube: '+(saveError?.message||'error desconocido'));
+  } finally {
+   setTradeSaving(false);
+  }
  }
- function reset(){if(!confirm('¿Borrar la simulación y volver al capital inicial?'))return;setCash(capital);setPositions({});setTrades([]);setPeak(capital);setProcessed({});setDecisions([]);setAutoEnabled(false);}
+ async function reset(){
+  if(!confirm('¿Borrar la simulación y volver al capital inicial?'))return;
+  if(!userId)return;
+  const {error:deleteError}=await supabase.from('paper_trades').delete().eq('user_id',userId);
+  if(deleteError){setCloudError('No se pudo borrar el historial remoto: '+deleteError.message);return;}
+  setCash(capital);setPositions({});setTrades([]);setPeak(capital);setProcessed({});setDecisions([]);setAutoEnabled(false);
+ }
 
  useEffect(()=>{
   if(!autoEnabled||assets.length!==symbols.length)return;
@@ -175,11 +208,12 @@ export default function App() {
  if(!cloudReady)return <main className="shell"><section className="panel">{cloudError||'Conectando cartera privada con Supabase…'}</section></main>;
  return <main className="shell">
   <header><div className="brand"><div className="brandicon"><Activity/></div><div><b>CryptoLab</b><small>PAPER TRADING LAB</small></div></div><div className="status"><span className="dot"/> SIMULACIÓN ACTIVA</div></header>
+  {cloudError&&<section className="panel error" role="alert">{cloudError}</section>}
   <section className="hero"><div><p className="eyebrow">PANEL DE CONTROL · MERCADO SPOT</p><h1>Tu laboratorio<br/><span>de trading.</span></h1><p className="muted">Probá estrategias con datos públicos y capital virtual. Sin dinero real.</p></div><div className="capitalbox"><small>VALOR DE CARTERA</small><strong>{fmt(equity)}</strong><span className={pnl>=0?'positive':'negative'}>{pnl>=0?'+':''}{fmt(pnl)} ({capital?((pnl/capital)*100).toFixed(2):'0'}%) desde inicio</span></div></section>
   <section className="stats"><div className="stat"><small><Wallet size={15}/> EFECTIVO</small><b>{fmt(cash)}</b></div><div className="stat"><small>POSICIONES</small><b>{fmt(invested)}</b></div><div className="stat"><small>OPERACIONES</small><b>{trades.length}</b></div><div className="stat"><small>RESULTADO</small><b className={pnl>=0?'positive':'negative'}>{fmt(pnl)}</b></div></section>
   <nav><button className={tab==='mercado'?'active':''} onClick={()=>setTab('mercado')}>Mercado</button><button className={tab==='cartera'?'active':''} onClick={()=>setTab('cartera')}>Cartera</button><button className={tab==='historial'?'active':''} onClick={()=>setTab('historial')}>Operaciones</button></nav>
-  {tab==='mercado'&&<section className="panel"><div className="panelhead"><div><h2>Mercado en vivo</h2><p className="muted">Velas cerradas de 15 minutos · Binance / Coinbase / Kraken</p></div><button className="iconbtn" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={17} className={busy?'spin':''}/></button></div>{error&&<p className="error">{error} · Bot pausado. Reintentá actualizar.</p>}<div className="assetlist">{assets.map(a=>{const qty=positions[a.symbol]?.qty||0;return <article className="asset" key={a.symbol}><div className="coin">{a.symbol[0]}</div><div className="assetname"><b>{a.symbol}</b><small>{a.symbol==='BTC'?'Bitcoin':a.symbol==='ETH'?'Ethereum':a.symbol==='SOL'?'Solana':a.symbol==='BNB'?'BNB':'XRP'}</small></div><div className="assetprice"><b>{fmt(a.price)}</b><small className={a.change>=0?'positive':'negative'}>{a.change>=0?'+':''}{a.change.toFixed(2)}%</small></div><div className="actions"><button onClick={()=>execute(a.symbol,'COMPRA',a.price,'Compra manual paper')}>Comprar</button><button className="sell" disabled={!qty} onClick={()=>execute(a.symbol,'VENTA',a.price,'Venta manual paper')}>Vender</button></div></article>;})}{!assets.length&&!error&&<p className="muted">Cargando cotizaciones…</p>}</div><p className="footnote">Fuente: {marketSource}. Comisión virtual 0,10% y deslizamiento estimado 0,05%. Última actualización: {assets[0]?new Date(assets[0].updated).toLocaleTimeString('es-UY'):'—'}.</p></section>}
-  {tab==='cartera'&&<section className="panel"><div className="panelhead"><div><h2>Tu cartera virtual</h2><p className="muted">Posiciones abiertas a precio de mercado</p></div></div>{Object.entries(positions).filter(([,p])=>p.qty>0).map(([symbol,p])=><div className="holding" key={symbol}><b>{symbol}</b><span>{p.qty.toFixed(6)}</span><span>{fmt(p.avg)} promedio</span><strong>{fmt(p.qty*priceFor(symbol))}</strong></div>)}{!Object.values(positions).some(p=>p.qty>0)&&<p className="muted">Todavía no hay posiciones abiertas.</p>}<div className="chart"><h3>Evolución estimada</h3><ResponsiveContainer width="100%" height={220}><AreaChart data={chart}><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#60a5fa" stopOpacity={.3}/><stop offset="100%" stopColor="#60a5fa" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#263249" strokeDasharray="3 3"/><XAxis dataKey="time" stroke="#8390a7"/><YAxis stroke="#8390a7" tickFormatter={v=>'$'+v}/><Tooltip formatter={(v:any)=>fmt(Number(v))}/><Area type="monotone" dataKey="value" stroke="#60a5fa" fill="url(#g)"/></AreaChart></ResponsiveContainer></div></section>}
+  {tab==='mercado'&&<section className="panel"><div className="panelhead"><div><h2>Mercado en vivo</h2><p className="muted">Velas cerradas de 15 minutos · Binance / Coinbase / Kraken</p></div><button className="iconbtn" onClick={()=>void refresh()} disabled={busy}><RefreshCw size={17} className={busy?'spin':''}/></button></div>{error&&<p className="error">{error} · Bot pausado. Reintentá actualizar.</p>}<div className="assetlist">{assets.map(a=>{const qty=positions[a.symbol]?.qty||0;return <article className="asset" key={a.symbol}><div className="coin">{a.symbol[0]}</div><div className="assetname"><b>{a.symbol}</b><small>{a.symbol==='BTC'?'Bitcoin':a.symbol==='ETH'?'Ethereum':a.symbol==='SOL'?'Solana':a.symbol==='BNB'?'BNB':'XRP'}</small></div><div className="assetprice"><b>{fmt(a.price)}</b><small className={a.change>=0?'positive':'negative'}>{a.change>=0?'+':''}{a.change.toFixed(2)}%</small></div><div className="actions"><button disabled={tradeSaving} onClick={()=>void execute(a.symbol,'COMPRA',a.price,'Compra manual paper')}>{tradeSaving?'Guardando…':'Comprar'}</button><button className="sell" disabled={tradeSaving||!qty} onClick={()=>execute(a.symbol,'VENTA',a.price,'Venta manual paper')}>Vender</button></div></article>;})}{!assets.length&&!error&&<p className="muted">Cargando cotizaciones…</p>}</div><p className="footnote">Fuente: {marketSource}. Comisión virtual 0,10% y deslizamiento estimado 0,05%. Última actualización: {assets[0]?new Date(assets[0].updated).toLocaleTimeString('es-UY'):'—'}.</p></section>}
+  {tab==='cartera'&&<section className="panel"><div className="panelhead"><div><h2>Tu cartera virtual</h2><p className="muted">Posiciones abiertas a precio de mercado</p></div></div>{Object.entries(positions).filter(([,p])=>p.qty>0).map(([symbol,p])=><div className="holding" key={symbol}><b>{symbol}</b><span>{p.qty.toFixed(6)}</span><span>{fmt(p.avg)} promedio</span><strong>{fmt(p.qty*priceFor(symbol))}</strong></div>)}{!Object.values(positions).some(p=>p.qty>0)&&<p className="muted">Todavía no hay posiciones abiertas.</p>}<div className="chart"><h3>Efectivo estimado tras cada operación</h3><p className="muted">No representa el patrimonio total: no incluye la valoración histórica de posiciones abiertas.</p><ResponsiveContainer width="100%" height={220}><AreaChart data={chart}><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#60a5fa" stopOpacity={.3}/><stop offset="100%" stopColor="#60a5fa" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#263249" strokeDasharray="3 3"/><XAxis dataKey="time" stroke="#8390a7"/><YAxis stroke="#8390a7" tickFormatter={v=>'$'+v}/><Tooltip formatter={(v:any)=>fmt(Number(v))}/><Area type="monotone" dataKey="value" stroke="#60a5fa" fill="url(#g)"/></AreaChart></ResponsiveContainer></div></section>}
   {tab==='historial'&&<section className="panel"><div className="panelhead"><div><h2>Historial</h2><p className="muted">Operaciones simuladas</p></div></div>{trades.map(t=><div className="trade" key={t.id}><div className={t.side==='COMPRA'?'buyicon':'sellicon'}>{t.side==='COMPRA'?<ArrowDownRight/>:<ArrowUpRight/>}</div><div><b>{t.side} {t.symbol}</b><small>{new Date(t.time).toLocaleString('es-UY')} · {t.reason}</small></div><strong>{fmt(t.price*t.qty)}</strong></div>)}{!trades.length&&<p className="muted">No hay operaciones registradas.</p>}</section>}
   <section className="panel settings"><div><h2>Configuración</h2><p className="muted">Capital virtual inicial (USD)</p></div><div className="settingrow"><input type="number" min="50" max="100000" value={capital} onChange={e=>setCapital(Math.max(50,Number(e.target.value)))}/><button className="reset" onClick={reset}><RotateCcw size={15}/> Reiniciar simulación</button></div></section>
   <section className="panel backtest"><div className="panelhead"><div><h2>Backtesting histórico</h2><p className="muted">Prueba EMA 9/21 + RSI 14 sobre histórico descargado · sin órdenes reales</p></div><button className="startbot" disabled={assets.length!==symbols.length||backtestBusy} onClick={()=>void startBacktest()}>{backtestBusy?'Descargando 90 días…':'Ejecutar prueba 90 días'}</button></div><p className="muted">Datos históricos de 90 días · velas de 15 minutos. Se calcula cada activo por separado y también una cartera conjunta de {fmt(capital)}. Comisión 0,10%, deslizamiento 0,05%, stop 3%, objetivo 6%, máximo 20% por activo y corte de drawdown 15%.</p>{backtestError&&<p className="error">{backtestError}</p>}{portfolioBacktest&&<div className="portfolio-result"><h3>Cartera conjunta · {fmt(capital)} iniciales</h3><strong className={portfolioBacktest.returnPct>=0?'positive':'negative'}>{portfolioBacktest.returnPct>=0?'+':''}{portfolioBacktest.returnPct.toFixed(2)}%</strong><span>Capital final {fmt(portfolioBacktest.endingEquity)} · {portfolioBacktest.trades} operaciones · {portfolioBacktest.winRate.toFixed(1)}% ganadoras · Drawdown máximo {portfolioBacktest.maxDrawdown.toFixed(2)}% · {portfolioBacktest.bars} velas por activo</span></div>}{backtestResults.length>0&&<div className="btgrid">{backtestResults.map(result=><div className="btcard" key={result.symbol}><b>{result.symbol}</b><strong className={result.returnPct>=0?"positive":"negative"}>{result.returnPct>=0?"+":""}{result.returnPct.toFixed(2)}%</strong><small>{result.trades} operaciones · {result.winRate.toFixed(0)}% ganadoras</small><small>Drawdown máx. {result.maxDrawdown.toFixed(2)}%</small><small>Capital final {fmt(result.endingEquity)}</small><small>{result.bars} velas de 15 min</small></div>)}</div>}{variantResults.length>0&&<div className="variant-results"><h3>Optimización controlada · 70% desarrollo / 3 ventanas de validación</h3><p className="muted">EMA 20/50 con filtro EMA 200. Se comparan 9 combinaciones de RSI, stop y objetivo. El 30% final se divide en tres ventanas cronológicas consecutivas; cada ventana empieza con capital virtual independiente. Resultados exploratorios, no garantía de rendimiento.</p><div className="variant-table"><table><thead><tr><th>Activo / parámetros</th><th>Desarrollo</th><th>Validación media</th><th>DD medio</th><th>Operaciones</th><th>Win rate</th><th>Buy &amp; hold medio</th></tr></thead><tbody>{variantResults.map((r,i)=><tr key={r.symbol+i}><td><b>{r.symbol}</b><small>{r.name}</small></td><td className={r.trainReturn>=0?"positive":"negative"}>{r.trainReturn.toFixed(2)}%</td><td className={r.testReturn>=0?"positive":"negative"}>{r.testReturn.toFixed(2)}%</td><td>{r.testDrawdown.toFixed(2)}%</td><td>{r.testTrades}</td><td>{r.testWinRate.toFixed(0)}%</td><td className={r.buyHold>=0?"positive":"negative"}>{r.buyHold.toFixed(2)}%</td></tr>)}</tbody></table></div></div>}</section>
