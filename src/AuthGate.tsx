@@ -4,7 +4,7 @@ import { Eye, EyeOff } from 'lucide-react';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
-const appUrl = 'https://cryptolab-paper-trading-2tql-seven.vercel.app';
+const appUrl = 'https://cryptolab-paper-trading-2tql-llp44qgby-gonxuy.vercel.app';
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
