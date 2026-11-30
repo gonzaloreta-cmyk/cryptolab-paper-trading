@@ -4,6 +4,7 @@ import { Eye, EyeOff } from 'lucide-react';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
+const appUrl = 'https://cryptolab-paper-trading-2tql-seven.vercel.app';
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
@@ -45,7 +46,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     try {
       if (mode === 'recover') {
         const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-          redirectTo: window.location.origin,
+          redirectTo: appUrl,
         });
         if (error) setMessage(error.message);
         else setMessage('Si el correo está registrado, recibirás un enlace para restablecer la contraseña. Revisá también Spam.');
@@ -111,8 +112,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
         : mode === 'reset'
           ? 'Elegí una contraseña nueva para proteger tu cuenta.'
           : 'Acceso privado a tu cartera y operaciones simuladas.'}</p>
-      <label htmlFor="auth-email">Correo electrónico</label>
-      <input id="auth-email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} />
+      {mode !== 'reset' && <><label htmlFor="auth-email">Correo electrónico</label>
+      <input id="auth-email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} /></>}
       {needsPassword && <>
         <label htmlFor="auth-password">{mode === 'reset' ? 'Nueva contraseña' : 'Contraseña'}</label>
         <div className="auth-password-wrap">
