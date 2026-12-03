@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from './AuthGate';
-import { Activity, ArrowDownRight, ArrowUpRight, RefreshCw, ShieldCheck, Wallet, RotateCcw } from 'lucide-react';
+import { Activity, ArrowDownRight, ArrowUpRight, RefreshCw, ShieldCheck, Wallet, RotateCcw, UserRound } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
 type Candle = { time:number; open:number; high:number; low:number; close:number; volume:number };
@@ -98,8 +98,15 @@ export default function App() {
  const [cloudError,setCloudError]=useState('');
  const [userId,setUserId]=useState<string|null>(null);
  const [tradeSaving,setTradeSaving]=useState(false);
+ const [profileOpen,setProfileOpen]=useState(false);
+ const [accountEmail,setAccountEmail]=useState('');
+ const [displayName,setDisplayName]=useState('');
+ const [newPassword,setNewPassword]=useState('');
+ const [confirmPassword,setConfirmPassword]=useState('');
+ const [profileMessage,setProfileMessage]=useState('');
+ const [profileBusy,setProfileBusy]=useState(false);
 
- useEffect(()=>{ let active=true; (async()=>{ const {data:{user},error:userError}=await supabase.auth.getUser(); if(userError||!user){if(active){setCloudError('No se pudo verificar la sesión.');}return;} const uid=user.id; const [stateResult,tradesResult]=await Promise.all([supabase.from('paper_state').select('*').eq('user_id',uid).maybeSingle(),supabase.from('paper_trades').select('*').eq('user_id',uid).order('executed_at',{ascending:false})]); if(!active)return; if(stateResult.error||tradesResult.error){setCloudError(stateResult.error?.message||tradesResult.error?.message||'Error leyendo Supabase.');return;} const s=stateResult.data; if(s){setCapital(Number(s.capital));setCash(Number(s.cash));setPositions(s.positions||{});setPeak(Number(s.peak));setAutoEnabled(false);setProcessed(s.processed||{});setDecisions(s.decisions||[]);} else {setCapital(500);setCash(500);setPositions({});setPeak(500);setAutoEnabled(false);setProcessed({});setDecisions([]);} let remoteRows:any[]=tradesResult.data||[];
+ useEffect(()=>{ let active=true; (async()=>{ const {data:{user},error:userError}=await supabase.auth.getUser(); if(userError||!user){if(active){setCloudError('No se pudo verificar la sesión.');}return;} const uid=user.id; setAccountEmail(user.email||''); setDisplayName(String(user.user_metadata?.full_name||user.user_metadata?.name||'')); const [stateResult,tradesResult]=await Promise.all([supabase.from('paper_state').select('*').eq('user_id',uid).maybeSingle(),supabase.from('paper_trades').select('*').eq('user_id',uid).order('executed_at',{ascending:false})]); if(!active)return; if(stateResult.error||tradesResult.error){setCloudError(stateResult.error?.message||tradesResult.error?.message||'Error leyendo Supabase.');return;} const s=stateResult.data; if(s){setCapital(Number(s.capital));setCash(Number(s.cash));setPositions(s.positions||{});setPeak(Number(s.peak));setAutoEnabled(false);setProcessed(s.processed||{});setDecisions(s.decisions||[]);} else {setCapital(500);setCash(500);setPositions({});setPeak(500);setAutoEnabled(false);setProcessed({});setDecisions([]);} let remoteRows:any[]=tradesResult.data||[];
   // One-time recovery path for legacy browser history when the cloud table is still empty.
   if(remoteRows.length===0){
    try{
@@ -210,10 +217,42 @@ export default function App() {
  },[assets,autoEnabled]);
 
  async function startBacktest(){if(assets.length!==symbols.length||backtestBusy)return;setBacktestBusy(true);setBacktestError('');setBacktestResults([]);setPortfolioBacktest(null);setVariantResults([]);try{const series:Record<string,number[]>={};for(const symbol of symbols){const response=await fetch('/api/history?symbol='+symbol);if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error((body.error||'No se pudo descargar el histórico de '+symbol+' (HTTP '+response.status+')')+(Array.isArray(body.details)?' · '+body.details.join(' | '):(body.details?' · '+body.details:''))+(body.candles!==undefined?' · velas recibidas: '+body.candles:'')+(body.coverageDays!==undefined?' · cobertura: '+body.coverageDays+' días':''));}const payload=await response.json();const candles:Candle[]=payload.candles;if(!Array.isArray(candles)||candles.length<500)throw new Error('Histórico insuficiente para '+symbol);series[symbol.replace('USDT','')]=candles.slice(0,-1).map(c=>Number(c.close));}setBacktestResults(Object.entries(series).map(([symbol,prices])=>runBacktest(symbol,prices,capital)));setPortfolioBacktest(runPortfolioBacktest(series,capital));setVariantResults(Object.entries(series).flatMap(([symbol,prices])=>compareStrategies(symbol,prices,capital)));}catch(e:any){setBacktestError(e?.message||'Falló la prueba histórica.');}finally{setBacktestBusy(false);}}
+ async function saveProfile(event:React.FormEvent<HTMLFormElement>) {
+  event.preventDefault(); setProfileBusy(true); setProfileMessage('');
+  try {
+   if(newPassword||confirmPassword){
+    if(newPassword.length<8){setProfileMessage('La contraseña debe tener al menos 8 caracteres.');return;}
+    if(newPassword!==confirmPassword){setProfileMessage('Las contraseñas no coinciden.');return;}
+   }
+   const {error}=await supabase.auth.updateUser({data:{full_name:displayName.trim()},...(newPassword?{password:newPassword}:{})});
+   if(error){setProfileMessage(error.message);return;}
+   setNewPassword('');setConfirmPassword('');
+   setProfileMessage(newPassword?'Perfil actualizado y contraseña cambiada.':'Nombre actualizado correctamente.');
+  } catch(error) {setProfileMessage(error instanceof Error?error.message:'No se pudo actualizar el perfil.');}
+  finally {setProfileBusy(false);}
+ }
  const priceFor=(symbol:string)=>assets.find(a=>a.symbol===symbol)?.price||0;
  if(!cloudReady)return <main className="shell"><section className="panel">{cloudError||'Conectando cartera privada con Supabase…'}</section></main>;
  return <main className="shell">
-  <header><div className="brand"><div className="brandicon"><Activity/></div><div><b>CryptoLab</b><small>PAPER TRADING LAB</small></div></div><div className="status"><span className="dot"/> SIMULACIÓN ACTIVA</div></header>
+  <header><div className="brand"><div className="brandicon"><Activity/></div><div><b>CryptoLab</b><small>PAPER TRADING LAB</small></div></div><div className="header-right"><div className="status"><span className="dot"/> SIMULACIÓN ACTIVA</div><button className="profile-toggle" onClick={()=>{setProfileOpen(v=>!v);setProfileMessage("");}}><UserRound size={15}/> Mi cuenta</button></div></header>
+  {profileOpen&&<section className="panel profile-panel">
+   <div className="panelhead"><div><h2>Mi cuenta</h2><p className="muted">Datos personales y seguridad de acceso</p></div><button className="profile-close" onClick={()=>setProfileOpen(false)}>Cerrar</button></div>
+   <form className="profile-form" onSubmit={saveProfile}>
+    <label htmlFor="profile-email">Correo electrónico</label>
+    <input id="profile-email" type="email" value={accountEmail} readOnly/>
+    <label htmlFor="profile-name">Nombre para mostrar</label>
+    <input id="profile-name" type="text" maxLength={80} placeholder="Tu nombre" value={displayName} onChange={e=>setDisplayName(e.target.value)}/>
+    <div className="profile-divider"/>
+    <h3>Cambiar contraseña</h3>
+    <p className="muted">Dejá estos campos vacíos si no querés cambiarla.</p>
+    <label htmlFor="profile-password">Nueva contraseña</label>
+    <input id="profile-password" type="password" autoComplete="new-password" minLength={8} value={newPassword} onChange={e=>setNewPassword(e.target.value)} placeholder="Mínimo 8 caracteres"/>
+    <label htmlFor="profile-password-confirm">Confirmar nueva contraseña</label>
+    <input id="profile-password-confirm" type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} placeholder="Repetí la nueva contraseña"/>
+    {profileMessage&&<p className={profileMessage.includes("correctamente")||profileMessage.includes("cambiada")?"profile-success":"error"} role="status">{profileMessage}</p>}
+    <button className="profile-save" type="submit" disabled={profileBusy}>{profileBusy?"Guardando…":"Guardar cambios"}</button>
+   </form>
+  </section>}
   {cloudError&&<section className="panel error" role="alert">{cloudError}</section>}
   <section className="hero"><div><p className="eyebrow">PANEL DE CONTROL · MERCADO SPOT</p><h1>Tu laboratorio<br/><span>de trading.</span></h1><p className="muted">Probá estrategias con datos públicos y capital virtual. Sin dinero real.</p></div><div className="capitalbox"><small>VALOR DE CARTERA</small><strong>{fmt(equity)}</strong><span className={pnl>=0?'positive':'negative'}>{pnl>=0?'+':''}{fmt(pnl)} ({capital?((pnl/capital)*100).toFixed(2):'0'}%) desde inicio</span></div></section>
   <section className="stats"><div className="stat"><small><Wallet size={15}/> EFECTIVO</small><b>{fmt(cash)}</b></div><div className="stat"><small>POSICIONES</small><b>{fmt(invested)}</b></div><div className="stat"><small>OPERACIONES</small><b>{trades.length}</b></div><div className="stat"><small>RESULTADO</small><b className={pnl>=0?'positive':'negative'}>{fmt(pnl)}</b></div></section>
