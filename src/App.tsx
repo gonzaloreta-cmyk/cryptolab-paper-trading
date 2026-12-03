@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { supabase } from './AuthGate';
 import { Activity, ArrowDownRight, ArrowUpRight, RefreshCw, ShieldCheck, Wallet, RotateCcw, UserRound } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -217,7 +217,7 @@ export default function App() {
  },[assets,autoEnabled]);
 
  async function startBacktest(){if(assets.length!==symbols.length||backtestBusy)return;setBacktestBusy(true);setBacktestError('');setBacktestResults([]);setPortfolioBacktest(null);setVariantResults([]);try{const series:Record<string,number[]>={};for(const symbol of symbols){const response=await fetch('/api/history?symbol='+symbol);if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error((body.error||'No se pudo descargar el histórico de '+symbol+' (HTTP '+response.status+')')+(Array.isArray(body.details)?' · '+body.details.join(' | '):(body.details?' · '+body.details:''))+(body.candles!==undefined?' · velas recibidas: '+body.candles:'')+(body.coverageDays!==undefined?' · cobertura: '+body.coverageDays+' días':''));}const payload=await response.json();const candles:Candle[]=payload.candles;if(!Array.isArray(candles)||candles.length<500)throw new Error('Histórico insuficiente para '+symbol);series[symbol.replace('USDT','')]=candles.slice(0,-1).map(c=>Number(c.close));}setBacktestResults(Object.entries(series).map(([symbol,prices])=>runBacktest(symbol,prices,capital)));setPortfolioBacktest(runPortfolioBacktest(series,capital));setVariantResults(Object.entries(series).flatMap(([symbol,prices])=>compareStrategies(symbol,prices,capital)));}catch(e:any){setBacktestError(e?.message||'Falló la prueba histórica.');}finally{setBacktestBusy(false);}}
- async function saveProfile(event:React.FormEvent<HTMLFormElement>) {
+ async function saveProfile(event:FormEvent<HTMLFormElement>) {
   event.preventDefault(); setProfileBusy(true); setProfileMessage('');
   try {
    if(newPassword||confirmPassword){
