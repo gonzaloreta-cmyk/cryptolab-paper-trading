@@ -152,9 +152,10 @@ async function processAccount(state, market) {
       const tradeQty = side === "COMPRA" ? amount / (fill * (1 + FEE)) : qtyHeld;
       if (tradeQty > 0) {
         const tradeId = "bot-" + userId + "-" + ticker + "-" + candleKey;
-        const existing = await db("paper_trades?id=eq." + encodeURIComponent(tradeId) + "&select=id");
-        if (!existing.length) {
-          const fee = fill * tradeQty * FEE;
+        const existing = await db("paper_trades?id=eq." + encodeURIComponent(tradeId) + "&select=id,user_id,symbol,side,price,qty,fee,reason");
+        let recordedTrade = existing[0];
+        if (!recordedTrade) {
+          const feeToRecord = fill * tradeQty * FEE;
           await db("paper_trades", {
             method: "POST",
             headers: { Prefer: "return=minimal" },
@@ -165,31 +166,31 @@ async function processAccount(state, market) {
               side,
               price: fill,
               qty: tradeQty,
-              fee,
+              fee: feeToRecord,
               executed_at: new Date(candle.time).toISOString(),
               reason: "BOT: " + reason,
             }),
           });
-        } else {
-          // Si un ciclo anterior insertó la operación pero falló antes de guardar el estado,
-          // se marca la vela como procesada sin duplicar la operación.
-          processed[ticker] = candleKey;
-          decisions = appendDecision(decisions, ticker + ": operación ya registrada; se evita duplicar la señal.");
-          continue;
+          recordedTrade = { side, price: fill, qty: tradeQty, fee: feeToRecord, reason: "BOT: " + reason };
         }
 
-        const fee = fill * tradeQty * FEE;
-        if (side === "COMPRA") {
-          cash -= fill * tradeQty + fee;
+        // Si una ejecución anterior guardó la operación pero falló al actualizar paper_state,
+        // se reconstruye el saldo desde el registro existente sin duplicar la orden.
+        const executedSide = recordedTrade.side;
+        const executedPrice = Number(recordedTrade.price);
+        const executedQty = Number(recordedTrade.qty);
+        const executedFee = Number(recordedTrade.fee);
+        if (executedSide === "COMPRA") {
+          cash -= executedPrice * executedQty + executedFee;
           positions[ticker] = {
-            qty: qtyHeld + tradeQty,
-            avg: ((avg * qtyHeld) + fill * tradeQty) / (qtyHeld + tradeQty),
+            qty: qtyHeld + executedQty,
+            avg: ((avg * qtyHeld) + executedPrice * executedQty) / (qtyHeld + executedQty),
           };
         } else {
-          cash += fill * tradeQty - fee;
+          cash += executedPrice * executedQty - executedFee;
           positions[ticker] = { qty: 0, avg: 0 };
         }
-        decisions = appendDecision(decisions, ticker + ": " + reason);
+        decisions = appendDecision(decisions, ticker + ": " + (recordedTrade.reason || reason));
       }
     } else {
       decisions = appendDecision(decisions, ticker + ": " + reason + " (RSI " + strength.toFixed(1) + ")");
