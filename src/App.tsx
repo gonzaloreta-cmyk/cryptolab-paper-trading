@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { supabase } from './AuthGate';
-import { Activity, ArrowDownRight, ArrowUpRight, RefreshCw, ShieldCheck, Wallet, RotateCcw, UserRound } from 'lucide-react';
+import { Activity, ArrowDownRight, ArrowUpRight, RefreshCw, ShieldCheck, Wallet, RotateCcw, UserRound, Eye, EyeOff } from 'lucide-react';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 
 type Candle = { time:number; open:number; high:number; low:number; close:number; volume:number };
@@ -100,6 +100,9 @@ export default function App() {
  const [tradeSaving,setTradeSaving]=useState(false);
  const [profileOpen,setProfileOpen]=useState(false);
  const [accountEmail,setAccountEmail]=useState('');
+ const [newEmail,setNewEmail]=useState('');
+ const [showNewPassword,setShowNewPassword]=useState(false);
+ const [showConfirmPassword,setShowConfirmPassword]=useState(false);
  const [displayName,setDisplayName]=useState('');
  const [newPassword,setNewPassword]=useState('');
  const [confirmPassword,setConfirmPassword]=useState('');
@@ -220,14 +223,21 @@ export default function App() {
  async function saveProfile(event:FormEvent<HTMLFormElement>) {
   event.preventDefault(); setProfileBusy(true); setProfileMessage('');
   try {
+   const emailToSet=newEmail.trim().toLowerCase();
+   const emailChanged=!!emailToSet&&emailToSet!==accountEmail.toLowerCase();
    if(newPassword||confirmPassword){
     if(newPassword.length<8){setProfileMessage('La contraseña debe tener al menos 8 caracteres.');return;}
     if(newPassword!==confirmPassword){setProfileMessage('Las contraseñas no coinciden.');return;}
    }
-   const {error}=await supabase.auth.updateUser({data:{full_name:displayName.trim()},...(newPassword?{password:newPassword}:{})});
+   const updates:{data:{full_name:string};email?:string;password?:string}={data:{full_name:displayName.trim()}};
+   if(emailChanged)updates.email=emailToSet;
+   if(newPassword)updates.password=newPassword;
+   const {error}=await supabase.auth.updateUser(updates,{emailRedirectTo:'https://cryptolab-paper-trading-2tql-seven.vercel.app'});
    if(error){setProfileMessage(error.message);return;}
-   setNewPassword('');setConfirmPassword('');
-   setProfileMessage(newPassword?'Perfil actualizado y contraseña cambiada.':'Nombre actualizado correctamente.');
+   setNewPassword('');setConfirmPassword('');setShowNewPassword(false);setShowConfirmPassword(false);
+   if(emailChanged){setNewEmail('');setProfileMessage('Solicitud enviada. Revisá tu correo actual y el nuevo para confirmar el cambio de dirección.');}
+   else if(newPassword)setProfileMessage('Perfil actualizado y contraseña cambiada.');
+   else setProfileMessage('Nombre actualizado correctamente.');
   } catch(error) {setProfileMessage(error instanceof Error?error.message:'No se pudo actualizar el perfil.');}
   finally {setProfileBusy(false);}
  }
@@ -238,17 +248,20 @@ export default function App() {
   {profileOpen&&<section className="panel profile-panel">
    <div className="panelhead"><div><h2>Mi cuenta</h2><p className="muted">Datos personales y seguridad de acceso</p></div><button className="profile-close" onClick={()=>setProfileOpen(false)}>Cerrar</button></div>
    <form className="profile-form" onSubmit={saveProfile}>
-    <label htmlFor="profile-email">Correo electrónico</label>
+    <label htmlFor="profile-email">Correo electrónico actual</label>
     <input id="profile-email" type="email" value={accountEmail} readOnly/>
+    <label htmlFor="profile-new-email">Cambiar correo electrónico</label>
+    <input id="profile-new-email" type="email" autoComplete="email" placeholder="Nuevo correo electrónico (opcional)" value={newEmail} onChange={e=>setNewEmail(e.target.value)}/>
+    <p className="muted">Supabase enviará mensajes de confirmación para validar el cambio de dirección.</p>
     <label htmlFor="profile-name">Nombre para mostrar</label>
     <input id="profile-name" type="text" maxLength={80} placeholder="Tu nombre" value={displayName} onChange={e=>setDisplayName(e.target.value)}/>
     <div className="profile-divider"/>
     <h3>Cambiar contraseña</h3>
     <p className="muted">Dejá estos campos vacíos si no querés cambiarla.</p>
     <label htmlFor="profile-password">Nueva contraseña</label>
-    <input id="profile-password" type="password" autoComplete="new-password" minLength={8} value={newPassword} onChange={e=>setNewPassword(e.target.value)} placeholder="Mínimo 8 caracteres"/>
+    <div className="profile-password-wrap"><input id="profile-password" type={showNewPassword?"text":"password"} autoComplete="new-password" minLength={8} value={newPassword} onChange={e=>setNewPassword(e.target.value)} placeholder="Mínimo 8 caracteres"/><button type="button" className="profile-password-toggle" aria-label={showNewPassword?"Ocultar contraseña":"Mostrar contraseña"} aria-pressed={showNewPassword} onClick={()=>setShowNewPassword(v=>!v)}>{showNewPassword?<EyeOff size={17}/>:<Eye size={17}/>}</button></div>
     <label htmlFor="profile-password-confirm">Confirmar nueva contraseña</label>
-    <input id="profile-password-confirm" type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} placeholder="Repetí la nueva contraseña"/>
+    <div className="profile-password-wrap"><input id="profile-password-confirm" type={showConfirmPassword?"text":"password"} autoComplete="new-password" minLength={8} value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} placeholder="Repetí la nueva contraseña"/><button type="button" className="profile-password-toggle" aria-label={showConfirmPassword?"Ocultar contraseña":"Mostrar contraseña"} aria-pressed={showConfirmPassword} onClick={()=>setShowConfirmPassword(v=>!v)}>{showConfirmPassword?<EyeOff size={17}/>:<Eye size={17}/>}</button></div>
     {profileMessage&&<p className={profileMessage.includes("correctamente")||profileMessage.includes("cambiada")?"profile-success":"error"} role="status">{profileMessage}</p>}
     <button className="profile-save" type="submit" disabled={profileBusy}>{profileBusy?"Guardando…":"Guardar cambios"}</button>
    </form>
