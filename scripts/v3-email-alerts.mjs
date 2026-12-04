@@ -1,7 +1,10 @@
 const SUPABASE_URL = process.env.SUPABASE_URL?.replace(/\/$/, "");
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const RESEND_API_KEY = process.env.RESEND_API_KEY;
-const RESEND_FROM_EMAIL = process.env.RESEND_FROM_EMAIL;
+import nodemailer from "nodemailer";
+
+const GMAIL_USER = process.env.GMAIL_USER;
+const GMAIL_APP_PASSWORD = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, "");
+const GMAIL_FROM_EMAIL = process.env.GMAIL_FROM_EMAIL || GMAIL_USER;
 const SYMBOLS = ["BTC", "ETH", "SOL", "BNB", "XRP"];
 const FEE = 0.001;
 const SLIPPAGE = 0.0005;
@@ -11,9 +14,14 @@ const MIN_STOP = 0.02;
 const MAX_STOP = 0.04;
 const RSI_BANDS = { BTC:[45,65], ETH:[45,68], SOL:[50,70], BNB:[45,65], XRP:[50,65] };
 
-if (!SUPABASE_URL || !SERVICE_KEY || !RESEND_API_KEY || !RESEND_FROM_EMAIL) {
-  throw new Error("Faltan SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY o RESEND_FROM_EMAIL.");
+if (!SUPABASE_URL || !SERVICE_KEY || !GMAIL_USER || !GMAIL_APP_PASSWORD || !GMAIL_FROM_EMAIL) {
+  throw new Error("Faltan SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, GMAIL_USER, GMAIL_APP_PASSWORD o GMAIL_FROM_EMAIL.");
 }
+
+const mailer = nodemailer.createTransport({
+  host: "smtp.gmail.com", port: 465, secure: true,
+  auth: { user: GMAIL_USER, pass: GMAIL_APP_PASSWORD },
+});
 
 async function db(path, options = {}) {
   const response = await fetch(SUPABASE_URL + "/rest/v1/" + path, {
@@ -118,10 +126,7 @@ async function sendEmail(to,symbol,signal,idempotencyKey) {
   const rows=details.map(([k,v])=>"<tr><td style='padding:8px;border-bottom:1px solid #e5e7eb;color:#475569'>"+escapeHtml(k)+"</td><td style='padding:8px;border-bottom:1px solid #e5e7eb;font-weight:600'>"+escapeHtml(v)+"</td></tr>").join("");
   const html="<div style='font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#0f172a'><h2>CryptoLab V3 · "+action+" "+symbol+"</h2><p style='padding:12px;background:#eff6ff;border-radius:8px'>Señal PAPER confirmada al cierre de una vela de 15 minutos. No se ejecutó ninguna orden.</p><table style='width:100%;border-collapse:collapse'>"+rows+"</table><h3>Motivo</h3><p>"+escapeHtml(signal.reason)+"</p><p style='font-size:12px;color:#64748b'>Aviso informativo de simulación. Verificá el precio de apertura siguiente antes de registrar una operación PAPER. Si la posición fue abierta por V1, V2 o manualmente, esta señal de salida puede ser solo orientativa.</p></div>";
   const textBody=["CryptoLab V3 · "+action+" "+symbol,"Señal PAPER confirmada. No se ejecutó ninguna orden.",...details.map(([k,v])=>k+": "+v),"Motivo: "+signal.reason,"Aviso informativo de simulación."].join("\n");
-  const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":idempotencyKey},body:JSON.stringify({from:RESEND_FROM_EMAIL,to:[to],subject,html,text:textBody})});
-  const body=await response.text();
-  if(!response.ok)throw new Error("Resend "+response.status+": "+body);
-  return body?JSON.parse(body):{};
+  return await mailer.sendMail({from:GMAIL_FROM_EMAIL,to,subject,html,text:textBody,headers:{"X-CryptoLab-Idempotency-Key":idempotencyKey}});
 }
 
 const accounts=await db("paper_state?select=user_id,capital,cash,positions,v3_alerts_enabled,v3_alerts_sent&v3_alerts_enabled=eq.true&user_id=not.is.null");
