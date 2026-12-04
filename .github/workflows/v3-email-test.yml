@@ -15,12 +15,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Install Gmail SMTP dependency
+        run: npm install --no-save --no-package-lock nodemailer
       - name: Check test script syntax
         run: node --check scripts/v3-test-email.mjs
       - name: Send test email
         env:
-          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_FROM_EMAIL: ${{ secrets.GMAIL_FROM_EMAIL }}
           TEST_EMAIL: ${{ inputs.test_email }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
         run: node scripts/v3-test-email.mjs
