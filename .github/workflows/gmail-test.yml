@@ -1,0 +1,57 @@
+name: CryptoLab Gmail Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_email:
+        description: "Dirección de correo que recibirá la prueba"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  send-test-email:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install temporary mail dependency
+        run: npm install --no-save --no-package-lock nodemailer
+
+      - name: Send Gmail test message
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          TEST_EMAIL: ${{ inputs.test_email }}
+        run: |
+          node --input-type=module <<'NODE'
+          import nodemailer from "nodemailer";
+
+          const user = process.env.GMAIL_USER;
+          const password = process.env.GMAIL_APP_PASSWORD?.replace(/\\s+/g, "");
+          const to = process.env.TEST_EMAIL;
+
+          if (!user || !password || !to || !/^\\S+@\\S+\\.\\S+$/.test(to)) {
+            throw new Error("Faltan secretos GMAIL_USER/GMAIL_APP_PASSWORD o TEST_EMAIL no es válido.");
+          }
+
+          const transporter = nodemailer.createTransport({
+            host: "smtp.gmail.com",
+            port: 465,
+            secure: true,
+            auth: { user, pass: password }
+          });
+
+          const info = await transporter.sendMail({
+            from: user,
+            to,
+            subject: "CryptoLab · Prueba de correo",
+            text: "La conexión de Gmail con CryptoLab funciona correctamente. Este es solo un mensaje de prueba: no se ejecutó ninguna operación ni orden de compra o venta."
+          });
+
+          console.log("Correo de prueba enviado. Message ID:", info.messageId);
+          NODE
