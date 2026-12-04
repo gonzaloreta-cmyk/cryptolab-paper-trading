@@ -141,23 +141,23 @@ console.log("Cuentas con alertas V3 activadas:",enabledAccounts.length);
 const accountCandidates=[];
 for(const account of enabledAccounts){
   const email=await getUserEmail(account.user_id);
-  if(email && email.toLowerCase()===GMAIL_USER.toLowerCase())accountCandidates.push({account,email});
+  if(email)accountCandidates.push({account,email});
 }
-if(accountCandidates.length!==1){
-  throw new Error("Seguridad: se esperaba exactamente una cuenta PAPER asociada a GMAIL_USER; coincidencias encontradas: "+accountCandidates.length+". No se enviaron alertas.");
+if(accountCandidates.length===0){
+  console.log("No hay cuentas PAPER con alertas activadas y correo registrado. No se enviaron alertas.");
+  process.exit(0);
 }
-const {account:targetAccount,email:targetEmail}=accountCandidates[0];
+console.log("Cuentas PAPER con destinatario validado:",accountCandidates.length);
 const market={};
 for(const symbol of SYMBOLS)market[symbol]=await candlesFor(symbol);
 let accountErrors=0;
-for(const account of [targetAccount]){
+for(const {account,email} of accountCandidates){
   try{
-    const email=targetEmail;
     const sent=account.v3_alerts_sent&&typeof account.v3_alerts_sent==="object"?{...account.v3_alerts_sent}:{};
     let changed=false;
     const capital=Number(account.capital)||500,cash=Number(account.cash)||0,positions=account.positions&&typeof account.positions==="object"?account.positions:{};
     const positionSummary=SYMBOLS.map(symbol=>symbol+":"+(Number(positions[symbol]?.qty)||0)).join(", ");
-    console.log("Cuenta destinataria única validada. Posiciones PAPER:",positionSummary,"Efectivo:",cash);
+    console.log("Cuenta PAPER validada. Destinatario:",email,"Posiciones:",positionSummary,"Efectivo:",cash);
     for(const symbol of SYMBOLS){
       const signal=evaluate(symbol,market[symbol],positions[symbol],capital,cash);
       if(!signal){
