@@ -21,6 +21,9 @@ export type V3Signal = {
   stopPrice: number | null;
   targetPrice: number | null;
   stopPct: number;
+  entryReferencePrice?: number;
+  suggestedInvestment?: number;
+  suggestedQuantity?: number;
   candleTime: number | null;
 };
 
@@ -258,6 +261,7 @@ export function evaluateV3Signal(
   symbol: string,
   candles: V3Candle[],
   position: V3Position = null,
+  paperCapital = 500,
 ): V3Signal {
   if (!Array.isArray(candles) || candles.length < 206) {
     return {
@@ -276,6 +280,11 @@ export function evaluateV3Signal(
   const last = candles[lastIndex];
   const band = RSI_BANDS[symbol] || [45, 65];
   const stopPct = clampStop(atrPercent(candles, lastIndex, 14) * 2);
+  const entryReferencePrice = last.close * (1 + SLIPPAGE);
+  const riskBudget = Math.max(0, paperCapital) * RISK_PER_TRADE;
+  const suggestedInvestment = Math.min(Math.max(0, paperCapital) * MAX_EXPOSURE, riskBudget / stopPct, Math.max(0, paperCapital));
+  const suggestedQuantity = entryReferencePrice > 0 ? suggestedInvestment / (entryReferencePrice * (1 + FEE)) : 0;
+  const entryPlan = { entryReferencePrice, suggestedInvestment, suggestedQuantity };
   const crossedUp = fast[lastIndex - 1] <= slow[lastIndex - 1] && fast[lastIndex] > slow[lastIndex];
   const crossedDown = fast[lastIndex - 1] >= slow[lastIndex - 1] && fast[lastIndex] < slow[lastIndex];
   const trendRising = trend[lastIndex] > trend[Math.max(0, lastIndex - 5)];
@@ -302,7 +311,7 @@ export function evaluateV3Signal(
   }
 
   if (crossedUp && trendOk && rsiOk) {
-    return { symbol, action: 'COMPRA PAPER', reason: 'Señal confirmada al cierre: cruce alcista EMA 20/50, precio sobre EMA 200 ascendente y RSI dentro de la banda 50–70. Entrada de prueba: apertura de la próxima vela.', price: last.close, rsi: strength[lastIndex], ema20: fast[lastIndex], ema50: slow[lastIndex], ema200: trend[lastIndex], stopPrice: last.close * (1 - stopPct), targetPrice: last.close * (1 + stopPct * 2), stopPct, candleTime: last.time };
+    return { symbol, action: 'COMPRA PAPER', reason: 'Señal confirmada al cierre: cruce alcista EMA 20/50, precio sobre EMA 200 ascendente y RSI dentro de la banda 50–70. La entrada se estima en la apertura de la próxima vela; confirmar el precio antes de simularla.', price: last.close, rsi: strength[lastIndex], ema20: fast[lastIndex], ema50: slow[lastIndex], ema200: trend[lastIndex], stopPrice: entryReferencePrice * (1 - stopPct), targetPrice: entryReferencePrice * (1 + stopPct * 2), stopPct, ...entryPlan, candleTime: last.time };
   }
 
   const reason = !trendOk
@@ -313,7 +322,7 @@ export function evaluateV3Signal(
         ? 'Esperar: cruce bajista EMA 20/50.'
         : 'Esperar: no se confirmó un cruce alcista EMA 20/50 en una vela cerrada.';
 
-  return { symbol, action: 'ESPERAR', reason, price: last.close, rsi: strength[lastIndex], ema20: fast[lastIndex], ema50: slow[lastIndex], ema200: trend[lastIndex], stopPrice: last.close * (1 - stopPct), targetPrice: last.close * (1 + stopPct * 2), stopPct, candleTime: last.time };
+  return { symbol, action: 'ESPERAR', reason, price: last.close, rsi: strength[lastIndex], ema20: fast[lastIndex], ema50: slow[lastIndex], ema200: trend[lastIndex], stopPrice: entryReferencePrice * (1 - stopPct), targetPrice: entryReferencePrice * (1 + stopPct * 2), stopPct, ...entryPlan, candleTime: last.time };
 }
 
 export function runV3Backtest(symbol: string, candles: V3Candle[], initial = 100): V3BacktestResult {
