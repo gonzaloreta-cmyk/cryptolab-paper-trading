@@ -14,3 +14,5 @@
 .v3panel{border-color:#34547b}.v3panel>.panelhead strong{font:600 13px 'Space Grotesk';text-align:right}.v3panel .btcard .panelhead{align-items:center;margin:0}.v3panel .btcard small{line-height:1.5;overflow-wrap:anywhere}.v3panel .footnote{line-height:1.6;margin-top:14px}.v3panel .variant-table table{min-width:1050px}
 
 .v3tradeplan{display:grid;gap:6px;margin:5px 0;padding:10px;border:1px solid #34547b;border-radius:9px;background:#12213a}.v3tradeplan b{font-size:11px;color:#b9d5ff}.v3tradeplan small{font-size:10px;line-height:1.45;color:#c1cde0}.v3panel .btcard{align-content:start}
+
+.v3-alert-settings{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:14px 0;padding:12px 14px;border:1px solid #2b405e;border-radius:10px;background:#0e1a2c}.v3-alert-settings>div{display:grid;gap:4px}.v3-alert-settings b{font-size:12px;color:#dbeafe}.v3-alert-settings small{font-size:11px;color:#9aa9bd;line-height:1.4}.v3-alert-settings button{white-space:nowrap}@media(max-width:620px){.v3-alert-settings{align-items:flex-start;flex-direction:column}.v3-alert-settings button{width:100%}}
