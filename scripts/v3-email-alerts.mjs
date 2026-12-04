@@ -138,12 +138,16 @@ for(const account of accounts){
     const capital=Number(account.capital)||500,cash=Number(account.cash)||0,positions=account.positions&&typeof account.positions==="object"?account.positions:{};
     for(const symbol of SYMBOLS){
       const signal=evaluate(symbol,market[symbol],positions[symbol],capital,cash);
-      if(!signal)continue;
-      const fingerprint=symbol+":"+signal.action+":"+signal.candleTime;
-      if(sent[symbol]===fingerprint)continue;
+      if(!signal){
+        if(sent[symbol]){delete sent[symbol];changed=true;}
+        continue;
+      }
+      // Enviar una sola vez por episodio de señal, no repetir cada 15 minutos
+      // mientras la misma condición siga activa.
+      if(sent[symbol]===signal.action)continue;
       await sendEmail(email,symbol,signal);
-      sent[symbol]=fingerprint;changed=true;
-      console.log("Alerta enviada",signal.action,symbol,email,fingerprint);
+      sent[symbol]=signal.action;changed=true;
+      console.log("Alerta enviada",signal.action,symbol,email,"vela",signal.candleTime);
     }
     if(changed){
       await db("paper_state?user_id=eq."+encodeURIComponent(account.user_id),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({v3_alerts_sent:sent,updated_at:new Date().toISOString()})});
