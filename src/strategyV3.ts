@@ -175,7 +175,8 @@ function simulateRange(
         referenceExit = targetPrice;
       } else {
         const previousTrendExit =
-          (fast[i - 1] < slow[i - 1] && candles[i - 1].close < slow[i - 1]) ||
+          fast[i - 1] < slow[i - 1] ||
+          candles[i - 1].close < slow[i - 1] ||
           strength[i - 1] >= 75;
         if (previousTrendExit) referenceExit = candle.open;
       }
