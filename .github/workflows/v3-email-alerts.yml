@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - ".github/workflows/v3-email-alerts.yml"
+      - "scripts/v3-email-alerts.mjs"
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
