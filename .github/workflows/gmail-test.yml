@@ -32,10 +32,10 @@ jobs:
           import nodemailer from "nodemailer";
 
           const user = process.env.GMAIL_USER;
-          const password = process.env.GMAIL_APP_PASSWORD?.replace(/\\s+/g, "");
+          const password = process.env.GMAIL_APP_PASSWORD?.replaceAll(" ", "");
           const to = process.env.TEST_EMAIL;
 
-          if (!user || !password || !to || !/^\\S+@\\S+\\.\\S+$/.test(to)) {
+          if (!user || !password || !to || !to.includes("@") || !to.slice(to.lastIndexOf("@")).includes(".")) {
             throw new Error("Faltan secretos GMAIL_USER/GMAIL_APP_PASSWORD o TEST_EMAIL no es válido.");
           }
 
