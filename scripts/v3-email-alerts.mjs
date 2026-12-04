@@ -136,19 +136,28 @@ async function sendEmail(to,symbol,signal,idempotencyKey) {
   return await mailer.sendMail({from:GMAIL_FROM_EMAIL,to,subject,html,text:textBody,headers:{"X-CryptoLab-Idempotency-Key":idempotencyKey}});
 }
 
-const accounts=await db("paper_state?select=user_id,capital,cash,positions,v3_alerts_enabled,v3_alerts_sent&v3_alerts_enabled=eq.true&user_id=not.is.null");
-console.log("Cuentas con alertas V3 activadas:",accounts.length);
-if(!accounts.length)process.exit(0);
+const enabledAccounts=await db("paper_state?select=user_id,capital,cash,positions,v3_alerts_enabled,v3_alerts_sent&v3_alerts_enabled=eq.true&user_id=not.is.null");
+console.log("Cuentas con alertas V3 activadas:",enabledAccounts.length);
+const accountCandidates=[];
+for(const account of enabledAccounts){
+  const email=await getUserEmail(account.user_id);
+  if(email && email.toLowerCase()===GMAIL_USER.toLowerCase())accountCandidates.push({account,email});
+}
+if(accountCandidates.length!==1){
+  throw new Error("Seguridad: se esperaba exactamente una cuenta PAPER asociada a GMAIL_USER; coincidencias encontradas: "+accountCandidates.length+". No se enviaron alertas.");
+}
+const {account:targetAccount,email:targetEmail}=accountCandidates[0];
 const market={};
 for(const symbol of SYMBOLS)market[symbol]=await candlesFor(symbol);
 let accountErrors=0;
-for(const account of accounts){
+for(const account of [targetAccount]){
   try{
-    const email=await getUserEmail(account.user_id);
-    if(!email){console.log("Cuenta sin correo; omitida",account.user_id);continue;}
+    const email=targetEmail;
     const sent=account.v3_alerts_sent&&typeof account.v3_alerts_sent==="object"?{...account.v3_alerts_sent}:{};
     let changed=false;
     const capital=Number(account.capital)||500,cash=Number(account.cash)||0,positions=account.positions&&typeof account.positions==="object"?account.positions:{};
+    const positionSummary=SYMBOLS.map(symbol=>symbol+":"+(Number(positions[symbol]?.qty)||0)).join(", ");
+    console.log("Cuenta destinataria única validada. Posiciones PAPER:",positionSummary,"Efectivo:",cash);
     for(const symbol of SYMBOLS){
       const signal=evaluate(symbol,market[symbol],positions[symbol],capital,cash);
       if(!signal){
