@@ -5,6 +5,8 @@ import nodemailer from "nodemailer";
 const GMAIL_USER = process.env.GMAIL_USER;
 const GMAIL_APP_PASSWORD = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, "");
 const GMAIL_FROM_EMAIL = process.env.GMAIL_FROM_EMAIL || GMAIL_USER;
+// Destinatario fijo opcional para conservar el usuario de CryptoLab sin depender de su email de acceso.
+const GMAIL_ALERT_RECIPIENT = process.env.GMAIL_ALERT_RECIPIENT;
 const SYMBOLS = ["BTC", "ETH", "SOL", "BNB", "XRP"];
 const FEE = 0.001;
 const SLIPPAGE = 0.0005;
@@ -152,12 +154,13 @@ const market={};
 for(const symbol of SYMBOLS)market[symbol]=await candlesFor(symbol);
 let accountErrors=0;
 for(const {account,email} of accountCandidates){
+  const recipient=GMAIL_ALERT_RECIPIENT || email;
   try{
     const sent=account.v3_alerts_sent&&typeof account.v3_alerts_sent==="object"?{...account.v3_alerts_sent}:{};
     let changed=false;
     const capital=Number(account.capital)||500,cash=Number(account.cash)||0,positions=account.positions&&typeof account.positions==="object"?account.positions:{};
     const positionSummary=SYMBOLS.map(symbol=>symbol+":"+(Number(positions[symbol]?.qty)||0)).join(", ");
-    console.log("Cuenta PAPER validada. Destinatario:",email,"Posiciones:",positionSummary,"Efectivo:",cash);
+    console.log("Cuenta PAPER validada. Correo de acceso:",email,"Destinatario de alerta:",recipient,"Posiciones:",positionSummary,"Efectivo:",cash);
     for(const symbol of SYMBOLS){
       const signal=evaluate(symbol,market[symbol],positions[symbol],capital,cash);
       if(!signal){
@@ -167,7 +170,7 @@ for(const {account,email} of accountCandidates){
       // Enviar una sola vez por episodio de señal, no repetir cada 15 minutos
       // mientras la misma condición siga activa.
       if(sent[symbol]===signal.action)continue;
-      await sendEmail(email,symbol,signal,"cryptolab-v3/"+account.user_id+"/"+symbol+"/"+signal.action+"/"+signal.candleTime);
+      await sendEmail(recipient,symbol,signal,"cryptolab-v3/"+account.user_id+"/"+symbol+"/"+signal.action+"/"+signal.candleTime);
       sent[symbol]=signal.action;changed=true;
       console.log("Alerta enviada",signal.action,symbol,email,"vela",signal.candleTime);
     }
