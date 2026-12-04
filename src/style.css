@@ -12,3 +12,5 @@
 .profile-password-wrap{position:relative;width:100%;display:flex;align-items:center}.profile-password-wrap input{padding-right:46px}.profile-password-toggle{position:absolute;right:7px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:34px;height:34px;padding:0;background:transparent;color:#9fb2cc;border-radius:7px}.profile-password-toggle:hover{background:#1b2b43;color:#d7e6fb}.profile-form input:focus{outline:1px solid #5b96ec;border-color:#5b96ec}.profile-form input[type=email]{max-width:100%}
 
 .v3panel{border-color:#34547b}.v3panel>.panelhead strong{font:600 13px 'Space Grotesk';text-align:right}.v3panel .btcard .panelhead{align-items:center;margin:0}.v3panel .btcard small{line-height:1.5;overflow-wrap:anywhere}.v3panel .footnote{line-height:1.6;margin-top:14px}.v3panel .variant-table table{min-width:1050px}
+
+.v3tradeplan{display:grid;gap:6px;margin:5px 0;padding:10px;border:1px solid #34547b;border-radius:9px;background:#12213a}.v3tradeplan b{font-size:11px;color:#b9d5ff}.v3tradeplan small{font-size:10px;line-height:1.45;color:#c1cde0}.v3panel .btcard{align-content:start}
