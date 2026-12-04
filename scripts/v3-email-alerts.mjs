@@ -134,6 +134,7 @@ console.log("Cuentas con alertas V3 activadas:",accounts.length);
 if(!accounts.length)process.exit(0);
 const market={};
 for(const symbol of SYMBOLS)market[symbol]=await candlesFor(symbol);
+let accountErrors=0;
 for(const account of accounts){
   try{
     const email=await getUserEmail(account.user_id);
@@ -157,6 +158,7 @@ for(const account of accounts){
     if(changed){
       await db("paper_state?user_id=eq."+encodeURIComponent(account.user_id),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({v3_alerts_sent:sent,updated_at:new Date().toISOString()})});
     }
-  }catch(error){console.error("Error en alertas para cuenta",account.user_id,error instanceof Error?error.message:String(error));}
+  }catch(error){accountErrors++;console.error("Error en alertas para cuenta",account.user_id,error instanceof Error?error.message:String(error));}
 }
-console.log("Ciclo de alertas V3 finalizado.");
+console.log("Ciclo de alertas V3 finalizado. Cuentas con error:",accountErrors);
+if(accountErrors>0)throw new Error("El ciclo V3 terminó con "+accountErrors+" cuenta(s) con error.");
