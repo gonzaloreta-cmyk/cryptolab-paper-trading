@@ -1,4 +1,5 @@
 name: CryptoLab V3 Email Alerts
+run-name: CryptoLab V3 Gmail safety verification
 
 on:
   push:
