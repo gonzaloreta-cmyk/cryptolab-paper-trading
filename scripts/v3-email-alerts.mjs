@@ -98,7 +98,7 @@ function evaluate(symbol,candles,position,capital,cash) {
 }
 function money(n){return "USD "+Number(n).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-async function sendEmail(to,symbol,signal) {
+async function sendEmail(to,symbol,signal,idempotencyKey) {
   const buying=signal.action==="COMPRA";
   const subject="CryptoLab V3 · "+(buying?"SEÑAL DE COMPRA ":"SEÑAL DE VENTA ")+symbol;
   const action=buying?"COMPRAR":"VENDER";
@@ -118,7 +118,7 @@ async function sendEmail(to,symbol,signal) {
   const rows=details.map(([k,v])=>"<tr><td style='padding:8px;border-bottom:1px solid #e5e7eb;color:#475569'>"+escapeHtml(k)+"</td><td style='padding:8px;border-bottom:1px solid #e5e7eb;font-weight:600'>"+escapeHtml(v)+"</td></tr>").join("");
   const html="<div style='font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#0f172a'><h2>CryptoLab V3 · "+action+" "+symbol+"</h2><p style='padding:12px;background:#eff6ff;border-radius:8px'>Señal PAPER confirmada al cierre de una vela de 15 minutos. No se ejecutó ninguna orden.</p><table style='width:100%;border-collapse:collapse'>"+rows+"</table><h3>Motivo</h3><p>"+escapeHtml(signal.reason)+"</p><p style='font-size:12px;color:#64748b'>Aviso informativo de simulación. Verificá el precio de apertura siguiente antes de registrar una operación PAPER. Si la posición fue abierta por V1, V2 o manualmente, esta señal de salida puede ser solo orientativa.</p></div>";
   const textBody=["CryptoLab V3 · "+action+" "+symbol,"Señal PAPER confirmada. No se ejecutó ninguna orden.",...details.map(([k,v])=>k+": "+v),"Motivo: "+signal.reason,"Aviso informativo de simulación."].join("\n");
-  const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:RESEND_FROM_EMAIL,to:[to],subject,html,text:textBody})});
+  const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{"Authorization":"Bearer "+RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":idempotencyKey},body:JSON.stringify({from:RESEND_FROM_EMAIL,to:[to],subject,html,text:textBody})});
   const body=await response.text();
   if(!response.ok)throw new Error("Resend "+response.status+": "+body);
   return body?JSON.parse(body):{};
@@ -145,7 +145,7 @@ for(const account of accounts){
       // Enviar una sola vez por episodio de señal, no repetir cada 15 minutos
       // mientras la misma condición siga activa.
       if(sent[symbol]===signal.action)continue;
-      await sendEmail(email,symbol,signal);
+      await sendEmail(email,symbol,signal,"cryptolab-v3/"+account.user_id+"/"+symbol+"/"+signal.action+"/"+signal.candleTime);
       sent[symbol]=signal.action;changed=true;
       console.log("Alerta enviada",signal.action,symbol,email,"vela",signal.candleTime);
     }
