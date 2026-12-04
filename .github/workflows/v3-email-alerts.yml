@@ -1,6 +1,9 @@
 name: CryptoLab V3 Email Alerts
 
 on:
+  push:
+    paths:
+      - ".github/workflows/v3-email-alerts.yml"
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
