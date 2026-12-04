@@ -274,7 +274,6 @@ export function evaluateV3Signal(
   const strength = rsiSeries(prices, 14);
   const lastIndex = candles.length - 1;
   const last = candles[lastIndex];
-  const previous = candles[lastIndex - 1];
   const band = RSI_BANDS[symbol] || [45, 65];
   const stopPct = clampStop(atrPercent(candles, lastIndex, 14) * 2);
   const crossedUp = fast[lastIndex - 1] <= slow[lastIndex - 1] && fast[lastIndex] > slow[lastIndex];
@@ -332,8 +331,9 @@ export function runV3Backtest(symbol: string, candles: V3Candle[], initial = 100
   const slow = emaSeries(prices, 50);
   const trend = emaSeries(prices, 200);
   const strength = rsiSeries(prices, 14);
+  const rsiBand: [number, number] = RSI_BANDS[symbol] || [45, 65];
   const trainEnd = Math.floor(candles.length * 0.70);
-  const train = simulateRange(candles, fast, slow, trend, strength, 201, trainEnd, initial, RSI_BANDS[symbol] || [45, 65]);
+  const train = simulateRange(candles, fast, slow, trend, strength, 201, trainEnd, initial, rsiBand);
 
   const fold = Math.floor(candles.length * 0.10);
   const tests: Simulation[] = [];
@@ -342,7 +342,7 @@ export function runV3Backtest(symbol: string, candles: V3Candle[], initial = 100
     const from = trainEnd + window * fold;
     const to = window === 2 ? candles.length : Math.min(candles.length, trainEnd + (window + 1) * fold);
     if (to - from <= 210) continue;
-    tests.push(simulateRange(candles, fast, slow, trend, strength, from, to, initial, RSI_BANDS[symbol] || [45, 65]));
+    tests.push(simulateRange(candles, fast, slow, trend, strength, from, to, initial, rsiBand));
     holds.push(buyHoldReturn(candles, from, to));
   }
 
