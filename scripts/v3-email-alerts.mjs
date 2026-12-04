@@ -143,7 +143,15 @@ console.log("Cuentas con alertas V3 activadas:",enabledAccounts.length);
 const accountCandidates=[];
 for(const account of enabledAccounts){
   const email=await getUserEmail(account.user_id);
-  if(email)accountCandidates.push({account,email});
+  if(!email)continue;
+  // Si hay un destinatario explícito, procesar únicamente la cuenta cuyo
+  // correo de acceso coincide. Evita mezclar carteras de otros usuarios
+  // (por ejemplo, la cuenta institucional) en el Gmail personal.
+  if(GMAIL_ALERT_RECIPIENT && email.trim().toLowerCase()!==GMAIL_ALERT_RECIPIENT.trim().toLowerCase()){
+    console.log("Cuenta omitida: el correo de acceso no coincide con el destinatario autorizado:",email);
+    continue;
+  }
+  accountCandidates.push({account,email});
 }
 if(accountCandidates.length===0){
   console.log("No hay cuentas PAPER con alertas activadas y correo registrado. No se enviaron alertas.");
