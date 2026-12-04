@@ -28,6 +28,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Check V3 email script syntax
+        run: node --check scripts/v3-email-alerts.mjs
       - name: Send confirmed V3 paper signals by email
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
