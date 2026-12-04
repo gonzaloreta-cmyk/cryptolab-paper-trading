@@ -43,6 +43,64 @@ function runPortfolioBacktest(series:Record<string,number[]>,initial=500):Portfo
  return {trades:closed,wins,winRate:closed?wins/closed*100:0,returnPct:(endingEquity/initial-1)*100,maxDrawdown,endingEquity,bars:length};
 }
 
+
+type AdaptiveResult={symbol:string;trades:number;wins:number;winRate:number;returnPct:number;maxDrawdown:number;endingEquity:number;bars:number;avgStopPct:number;buyHoldPct:number};
+type StrategyComparison={symbol:string;v1Return:number;v2Return:number;v1Trades:number;v2Trades:number;v2WinRate:number;v2Drawdown:number;buyHold:number};
+function atrPercent(candles:Candle[],index:number,period=14){
+ const start=Math.max(1,index-period+1);let total=0,count=0;
+ for(let i=start;i<=index;i++){const c=candles[i],prev=candles[i-1].close;const tr=Math.max(c.high-c.low,Math.abs(c.high-prev),Math.abs(c.low-prev));if(Number.isFinite(tr)){total+=tr;count++;}}
+ return count?total/count/Math.max(candles[index].close,1e-12):0;
+}
+function runAdaptiveBacktest(symbol:string,candles:Candle[],initial:number):AdaptiveResult{
+ const prices=candles.map(c=>c.close),fast=emaSeries(prices,20),slow=emaSeries(prices,50),trend=emaSeries(prices,200),strength=rsiSeries(prices,14);
+ const rsiBands:Record<string,[number,number]>={BTC:[45,65],ETH:[45,68],SOL:[48,68],BNB:[45,65],XRP:[50,65]};
+ const [rsiMin,rsiMax]=rsiBands[symbol]||[45,65];
+ let cash=initial,qty=0,entry=0,stop=0,target=0,peak=initial,maxDD=0,closed=0,wins=0,stopTotal=0,stopCount=0;
+ for(let i=201;i<candles.length;i++){
+  const c=candles[i];
+  if(qty>0){
+   let exitPrice=0;
+   // Si stop y objetivo se tocan en la misma vela, se aplica el stop primero (supuesto conservador).
+   if(c.low<=stop)exitPrice=stop*.9995;
+   else if(c.high>=target)exitPrice=target*.9995;
+   else if(fast[i-1]<slow[i-1]||strength[i-1]>=75)exitPrice=c.close*.9995;
+   if(exitPrice>0){
+    const proceeds=exitPrice*qty*.999,cost=entry*qty*1.001;
+    if(proceeds>cost)wins++;
+    cash+=proceeds;closed++;qty=0;entry=0;stop=0;target=0;
+   }
+  }
+  let equity=cash+qty*c.close;
+  peak=Math.max(peak,equity);maxDD=Math.max(maxDD,(peak-equity)/peak*100);
+  if(equity<=peak*.85){
+   if(qty>0){const fill=c.close*.9995,proceeds=fill*qty*.999,cost=entry*qty*1.001;if(proceeds>cost)wins++;cash+=proceeds;closed++;qty=0;entry=0;}
+   break;
+  }
+  if(qty===0){
+   const crossed=fast[i-2]<=slow[i-2]&&fast[i-1]>slow[i-1];
+   const trendOk=prices[i-1]>trend[i-1]&&trend[i-1]>0;
+   const rsiOk=strength[i-1]>=rsiMin&&strength[i-1]<=rsiMax;
+   if(crossed&&trendOk&&rsiOk){
+    const volatility=atrPercent(candles,i-1,14);
+    const stopPct=Math.max(.02,Math.min(.04,volatility*2));
+    const targetPct=stopPct*2;
+    const equityAtEntry=cash;
+    const allocation=Math.min(cash,equityAtEntry*.20,(equityAtEntry*.01)/stopPct);
+    const fill=c.open*1.0005,buyQty=allocation/(fill*1.001);
+    if(buyQty>0&&Number.isFinite(buyQty)){
+     cash-=fill*buyQty*1.001;qty=buyQty;entry=fill;stop=entry*(1-stopPct);target=entry*(1+targetPct);
+     stopTotal+=stopPct;stopCount++;
+    }
+   }
+  }
+  equity=cash+qty*c.close;peak=Math.max(peak,equity);maxDD=Math.max(maxDD,(peak-equity)/peak*100);
+ }
+ const last=prices[prices.length-1]||0,endingEquity=cash+qty*last;
+ peak=Math.max(peak,endingEquity);maxDD=Math.max(maxDD,(peak-endingEquity)/peak*100);
+ const first=prices[201]||prices[0]||1,buyHoldPct:first>0?(last*.999/(first*1.001)-1)*100:0;
+ return {symbol,trades:closed,wins,winRate:closed?wins/closed*100:0,returnPct:(endingEquity/initial-1)*100,maxDrawdown:maxDD,endingEquity,bars:candles.length,avgStopPct:stopCount?stopTotal/stopCount*100:0,buyHoldPct};
+}
+
 type VariantMetric={name:string;symbol:string;trainReturn:number;testReturn:number;testDrawdown:number;testTrades:number;testWinRate:number;buyHold:number;windows:number};
 function emaSeries(values:number[],period:number){const out:number[]=Array(values.length).fill(0);if(values.length<period)return out;let v=values.slice(0,period).reduce((a,b)=>a+b,0)/period;out[period-1]=v;const k=2/(period+1);for(let i=period;i<values.length;i++){v=values[i]*k+v*(1-k);out[i]=v;}return out;}
 function rsiSeries(values:number[],period=14){const out:number[]=Array(values.length).fill(50);if(values.length<=period)return out;let gain=0,loss=0;for(let i=1;i<=period;i++){const d=values[i]-values[i-1];if(d>0)gain+=d;else loss-=d;}let avgG=gain/period,avgL=loss/period;out[period]=avgL===0?100:100-100/(1+avgG/avgL);for(let i=period+1;i<values.length;i++){const d=values[i]-values[i-1];avgG=(avgG*(period-1)+Math.max(d,0))/period;avgL=(avgL*(period-1)+Math.max(-d,0))/period;out[i]=avgL===0?100:100-100/(1+avgG/avgL);}return out;}
@@ -94,6 +152,8 @@ export default function App() {
  const [backtestBusy,setBacktestBusy]=useState(false);
  const [backtestError,setBacktestError]=useState('');
  const [variantResults,setVariantResults]=useState<VariantMetric[]>([]);
+ const [adaptiveResults,setAdaptiveResults]=useState<AdaptiveResult[]>([]);
+ const [strategyComparisons,setStrategyComparisons]=useState<StrategyComparison[]>([]);
  const [cloudReady,setCloudReady]=useState(false);
  const [cloudError,setCloudError]=useState('');
  const [userId,setUserId]=useState<string|null>(null);
@@ -220,7 +280,33 @@ export default function App() {
   return()=>clearInterval(timer);
  },[cloudReady,userId]);
 
- async function startBacktest(){if(assets.length!==symbols.length||backtestBusy)return;setBacktestBusy(true);setBacktestError('');setBacktestResults([]);setPortfolioBacktest(null);setVariantResults([]);try{const series:Record<string,number[]>={};for(const symbol of symbols){const response=await fetch('/api/history?symbol='+symbol);if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error((body.error||'No se pudo descargar el histórico de '+symbol+' (HTTP '+response.status+')')+(Array.isArray(body.details)?' · '+body.details.join(' | '):(body.details?' · '+body.details:''))+(body.candles!==undefined?' · velas recibidas: '+body.candles:'')+(body.coverageDays!==undefined?' · cobertura: '+body.coverageDays+' días':''));}const payload=await response.json();const candles:Candle[]=payload.candles;if(!Array.isArray(candles)||candles.length<500)throw new Error('Histórico insuficiente para '+symbol);series[symbol.replace('USDT','')]=candles.slice(0,-1).map(c=>Number(c.close));}setBacktestResults(Object.entries(series).map(([symbol,prices])=>runBacktest(symbol,prices,capital)));setPortfolioBacktest(runPortfolioBacktest(series,capital));setVariantResults(Object.entries(series).flatMap(([symbol,prices])=>compareStrategies(symbol,prices,capital)));}catch(e:any){setBacktestError(e?.message||'Falló la prueba histórica.');}finally{setBacktestBusy(false);}}
+ async function startBacktest(){
+  if(assets.length!==symbols.length||backtestBusy)return;
+  setBacktestBusy(true);setBacktestError('');setBacktestResults([]);setPortfolioBacktest(null);setVariantResults([]);setAdaptiveResults([]);setStrategyComparisons([]);
+  try{
+   const series:Record<string,number[]>={},candleSeries:Record<string,Candle[]>={};
+   for(const symbol of symbols){
+    const response=await fetch('/api/history?symbol='+symbol);
+    if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error((body.error||'No se pudo descargar el histórico de '+symbol+' (HTTP '+response.status+')')+(Array.isArray(body.details)?' · '+body.details.join(' | '):(body.details?' · '+body.details:''))+(body.candles!==undefined?' · velas recibidas: '+body.candles:'')+(body.coverageDays!==undefined?' · cobertura: '+body.coverageDays+' días':''));}
+    const payload=await response.json();const candles:Candle[]=payload.candles;
+    if(!Array.isArray(candles)||candles.length<8000)throw new Error('Histórico insuficiente para '+symbol);
+    const closed=candles.slice(0,-1);
+    candleSeries[symbol.replace('USDT','')]=closed;
+    series[symbol.replace('USDT','')]=closed.map(c=>Number(c.close));
+   }
+   const v1=Object.entries(series).map(([symbol,prices])=>runBacktest(symbol,prices,capital));
+   const v2=Object.entries(candleSeries).map(([symbol,candles])=>runAdaptiveBacktest(symbol,candles,capital/5));
+   setBacktestResults(v1);
+   setPortfolioBacktest(runPortfolioBacktest(series,capital));
+   setVariantResults(Object.entries(series).flatMap(([symbol,prices])=>compareStrategies(symbol,prices,capital)));
+   setAdaptiveResults(v2);
+   setStrategyComparisons(Object.entries(series).map(([symbol,prices])=>{
+    const old=runBacktest(symbol,prices,capital/5),next=v2.find(x=>x.symbol===symbol)!;
+    return {symbol,v1Return:old.returnPct,v2Return:next.returnPct,v1Trades:old.trades,v2Trades:next.trades,v2WinRate:next.winRate,v2Drawdown:next.maxDrawdown,buyHold:next.buyHoldPct};
+   }));
+  }catch(e:any){setBacktestError(e?.message||'Falló la prueba histórica.');}
+  finally{setBacktestBusy(false);}
+ }
  async function saveProfile(event:FormEvent<HTMLFormElement>) {
   event.preventDefault(); setProfileBusy(true); setProfileMessage('');
   try {
@@ -275,7 +361,7 @@ export default function App() {
   {tab==='cartera'&&<section className="panel"><div className="panelhead"><div><h2>Tu cartera virtual</h2><p className="muted">Posiciones abiertas a precio de mercado</p></div></div>{Object.entries(positions).filter(([,p])=>p.qty>0).map(([symbol,p])=><div className="holding" key={symbol}><b>{symbol}</b><span>{p.qty.toFixed(6)}</span><span>{fmt(p.avg)} promedio</span><strong>{fmt(p.qty*priceFor(symbol))}</strong></div>)}{!Object.values(positions).some(p=>p.qty>0)&&<p className="muted">Todavía no hay posiciones abiertas.</p>}<div className="chart"><h3>Efectivo estimado tras cada operación</h3><p className="muted">No representa el patrimonio total: no incluye la valoración histórica de posiciones abiertas.</p><ResponsiveContainer width="100%" height={220}><AreaChart data={chart}><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#60a5fa" stopOpacity={.3}/><stop offset="100%" stopColor="#60a5fa" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#263249" strokeDasharray="3 3"/><XAxis dataKey="time" stroke="#8390a7"/><YAxis stroke="#8390a7" tickFormatter={v=>'$'+v}/><Tooltip formatter={(v:any)=>fmt(Number(v))}/><Area type="monotone" dataKey="value" stroke="#60a5fa" fill="url(#g)"/></AreaChart></ResponsiveContainer></div></section>}
   {tab==='historial'&&<section className="panel"><div className="panelhead"><div><h2>Historial</h2><p className="muted">Operaciones simuladas</p></div></div>{trades.map(t=><div className="trade" key={t.id}><div className={t.side==='COMPRA'?'buyicon':'sellicon'}>{t.side==='COMPRA'?<ArrowDownRight/>:<ArrowUpRight/>}</div><div><b>{t.side} {t.symbol}</b><small>{new Date(t.time).toLocaleString('es-UY')} · {t.reason}</small></div><strong>{fmt(t.price*t.qty)}</strong></div>)}{!trades.length&&<p className="muted">No hay operaciones registradas.</p>}</section>}
   <section className="panel settings"><div><h2>Configuración</h2><p className="muted">Capital virtual inicial (USD)</p></div><div className="settingrow"><input type="number" min="50" max="100000" value={capital} onChange={e=>setCapital(Math.max(50,Number(e.target.value)))}/><button className="reset" onClick={reset}><RotateCcw size={15}/> Reiniciar simulación</button></div></section>
-  <section className="panel backtest"><div className="panelhead"><div><h2>Backtesting histórico</h2><p className="muted">Prueba EMA 9/21 + RSI 14 sobre histórico descargado · sin órdenes reales</p></div><button className="startbot" disabled={assets.length!==symbols.length||backtestBusy} onClick={()=>void startBacktest()}>{backtestBusy?'Descargando 90 días…':'Ejecutar prueba 90 días'}</button></div><p className="muted">Datos históricos de 90 días · velas de 15 minutos. Se calcula cada activo por separado y también una cartera conjunta de {fmt(capital)}. Comisión 0,10%, deslizamiento 0,05%, stop 3%, objetivo 6%, máximo 20% por activo y corte de drawdown 15%.</p>{backtestError&&<p className="error">{backtestError}</p>}{portfolioBacktest&&<div className="portfolio-result"><h3>Cartera conjunta · {fmt(capital)} iniciales</h3><strong className={portfolioBacktest.returnPct>=0?'positive':'negative'}>{portfolioBacktest.returnPct>=0?'+':''}{portfolioBacktest.returnPct.toFixed(2)}%</strong><span>Capital final {fmt(portfolioBacktest.endingEquity)} · {portfolioBacktest.trades} operaciones · {portfolioBacktest.winRate.toFixed(1)}% ganadoras · Drawdown máximo {portfolioBacktest.maxDrawdown.toFixed(2)}% · {portfolioBacktest.bars} velas por activo</span></div>}{backtestResults.length>0&&<div className="btgrid">{backtestResults.map(result=><div className="btcard" key={result.symbol}><b>{result.symbol}</b><strong className={result.returnPct>=0?"positive":"negative"}>{result.returnPct>=0?"+":""}{result.returnPct.toFixed(2)}%</strong><small>{result.trades} operaciones · {result.winRate.toFixed(0)}% ganadoras</small><small>Drawdown máx. {result.maxDrawdown.toFixed(2)}%</small><small>Capital final {fmt(result.endingEquity)}</small><small>{result.bars} velas de 15 min</small></div>)}</div>}{variantResults.length>0&&<div className="variant-results"><h3>Optimización controlada · 70% desarrollo / 3 ventanas de validación</h3><p className="muted">EMA 20/50 con filtro EMA 200. Se comparan 9 combinaciones de RSI, stop y objetivo. El 30% final se divide en tres ventanas cronológicas consecutivas; cada ventana empieza con capital virtual independiente. Resultados exploratorios, no garantía de rendimiento.</p><div className="variant-table"><table><thead><tr><th>Activo / parámetros</th><th>Desarrollo</th><th>Validación media</th><th>DD medio</th><th>Operaciones</th><th>Win rate</th><th>Buy &amp; hold medio</th></tr></thead><tbody>{variantResults.map((r,i)=><tr key={r.symbol+i}><td><b>{r.symbol}</b><small>{r.name}</small></td><td className={r.trainReturn>=0?"positive":"negative"}>{r.trainReturn.toFixed(2)}%</td><td className={r.testReturn>=0?"positive":"negative"}>{r.testReturn.toFixed(2)}%</td><td>{r.testDrawdown.toFixed(2)}%</td><td>{r.testTrades}</td><td>{r.testWinRate.toFixed(0)}%</td><td className={r.buyHold>=0?"positive":"negative"}>{r.buyHold.toFixed(2)}%</td></tr>)}</tbody></table></div></div>}</section>
+  <section className="panel backtest"><div className="panelhead"><div><h2>Backtesting histórico</h2><p className="muted">Prueba EMA 9/21 + RSI 14 sobre histórico descargado · sin órdenes reales</p></div><button className="startbot" disabled={assets.length!==symbols.length||backtestBusy} onClick={()=>void startBacktest()}>{backtestBusy?'Descargando 90 días…':'Ejecutar prueba 90 días'}</button></div><p className="muted">Datos históricos de 90 días · velas de 15 minutos. Se calcula cada activo por separado y también una cartera conjunta de {fmt(capital)}. Comisión 0,10%, deslizamiento 0,05%, stop 3%, objetivo 6%, máximo 20% por activo y corte de drawdown 15%.</p>{backtestError&&<p className="error">{backtestError}</p>}{portfolioBacktest&&<div className="portfolio-result"><h3>Cartera conjunta · {fmt(capital)} iniciales</h3><strong className={portfolioBacktest.returnPct>=0?'positive':'negative'}>{portfolioBacktest.returnPct>=0?'+':''}{portfolioBacktest.returnPct.toFixed(2)}%</strong><span>Capital final {fmt(portfolioBacktest.endingEquity)} · {portfolioBacktest.trades} operaciones · {portfolioBacktest.winRate.toFixed(1)}% ganadoras · Drawdown máximo {portfolioBacktest.maxDrawdown.toFixed(2)}% · {portfolioBacktest.bars} velas por activo</span></div>}{backtestResults.length>0&&<div className="btgrid">{backtestResults.map(result=><div className="btcard" key={result.symbol}><b>{result.symbol}</b><strong className={result.returnPct>=0?"positive":"negative"}>{result.returnPct>=0?"+":""}{result.returnPct.toFixed(2)}%</strong><small>{result.trades} operaciones · {result.winRate.toFixed(0)}% ganadoras</small><small>Drawdown máx. {result.maxDrawdown.toFixed(2)}%</small><small>Capital final {fmt(result.endingEquity)}</small><small>{result.bars} velas de 15 min</small></div>)}</div>}{adaptiveResults.length>0&&<div className="variant-results"><h3>CryptoLab V2 · EMA 20/50 + EMA 200 + RSI adaptativo</h3><p className="muted">Prueba independiente con USD 100 virtuales por activo (USD 500 en total). Entrada en la apertura posterior a la señal; ATR de 14 velas para stop dinámico entre 2% y 4%, objetivo 2:1, riesgo presupuestado del 1% por operación y exposición máxima del 20%. Si stop y objetivo se alcanzan en la misma vela, se contabiliza primero el stop.</p><div className="btgrid">{adaptiveResults.map(result=><div className="btcard" key={'v2-'+result.symbol}><b>{result.symbol} · V2</b><strong className={result.returnPct>=0?'positive':'negative'}>{result.returnPct>=0?'+':''}{result.returnPct.toFixed(2)}%</strong><small>{result.trades} operaciones cerradas · {result.winRate.toFixed(1)}% ganadoras</small><small>Drawdown máximo {result.maxDrawdown.toFixed(2)}%</small><small>Capital final {fmt(result.endingEquity)}</small><small>Stop medio {result.avgStopPct.toFixed(2)}% · Buy &amp; hold {result.buyHoldPct.toFixed(2)}%</small></div>)}</div><h3>Comparación V1 vs V2 · mismo capital por activo</h3><p className="muted">Cada activo comienza con USD 100 en ambas versiones. La V1 original no se modifica; la V2 usa sus reglas adaptativas. La comparación no activa el bot ni modifica la cartera principal.</p><div className="variant-table"><table><thead><tr><th>Activo</th><th>V1 retorno</th><th>V2 retorno</th><th>V1 operaciones</th><th>V2 operaciones</th><th>V2 aciertos</th><th>V2 DD</th><th>Buy &amp; hold</th></tr></thead><tbody>{strategyComparisons.map(r=><tr key={'cmp-'+r.symbol}><td><b>{r.symbol}</b></td><td className={r.v1Return>=0?'positive':'negative'}>{r.v1Return.toFixed(2)}%</td><td className={r.v2Return>=0?'positive':'negative'}>{r.v2Return.toFixed(2)}%</td><td>{r.v1Trades}</td><td>{r.v2Trades}</td><td>{r.v2WinRate.toFixed(1)}%</td><td>{r.v2Drawdown.toFixed(2)}%</td><td className={r.buyHold>=0?'positive':'negative'}>{r.buyHold.toFixed(2)}%</td></tr>)}</tbody></table></div></div>}}{variantResults.length>0&&<div className="variant-results"><h3>Optimización controlada · 70% desarrollo / 3 ventanas de validación</h3><p className="muted">EMA 20/50 con filtro EMA 200. Se comparan 9 combinaciones de RSI, stop y objetivo. El 30% final se divide en tres ventanas cronológicas consecutivas; cada ventana empieza con capital virtual independiente. Resultados exploratorios, no garantía de rendimiento.</p><div className="variant-table"><table><thead><tr><th>Activo / parámetros</th><th>Desarrollo</th><th>Validación media</th><th>DD medio</th><th>Operaciones</th><th>Win rate</th><th>Buy &amp; hold medio</th></tr></thead><tbody>{variantResults.map((r,i)=><tr key={r.symbol+i}><td><b>{r.symbol}</b><small>{r.name}</small></td><td className={r.trainReturn>=0?"positive":"negative"}>{r.trainReturn.toFixed(2)}%</td><td className={r.testReturn>=0?"positive":"negative"}>{r.testReturn.toFixed(2)}%</td><td>{r.testDrawdown.toFixed(2)}%</td><td>{r.testTrades}</td><td>{r.testWinRate.toFixed(0)}%</td><td className={r.buyHold>=0?"positive":"negative"}>{r.buyHold.toFixed(2)}%</td></tr>)}</tbody></table></div></div>}</section>
   <section className="panel botpanel"><div className="panelhead"><div><h2>Bot EMA 9/21 + RSI 14</h2><p className="muted">Señales evaluadas al cierre de cada vela de 15 minutos</p></div><span className={autoEnabled?'boton':'botoff'}>{autoEnabled?'BOT ACTIVO':'BOT PAUSADO'}</span></div><p className="muted">Compra: cruce alcista EMA 9/21 y RSI 45–68. Venta: cruce bajista o RSI ≥ 76. Stop loss 3%, take profit 6%, máximo 20% del equity por activo y corte global al -15% desde el máximo.</p><button className={autoEnabled?'pausebot':'startbot'} disabled={assets.length!==symbols.length||!!error} onClick={()=>setAutoEnabled(v=>!v)}>{autoEnabled?'Pausar bot':'Activar bot simulado'}</button><h3>Registro de decisiones</h3>{decisions.slice(0,8).map((decision,i)=><p className="decision" key={i}>{decision}</p>)}{!decisions.length&&<p className="muted">Todavía no hay decisiones registradas.</p>}</section>
   <footer><ShieldCheck size={16}/><span>Modo educativo. Nunca se ejecutan órdenes reales. Cartera e historial privados en Supabase. El motor automático independiente se ejecuta cada 15 minutos mediante GitHub Actions, cuando está configurado.</span></footer>
  </main>;
