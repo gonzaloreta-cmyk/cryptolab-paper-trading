@@ -145,6 +145,7 @@ export default function App() {
  const [marketSource,setMarketSource]=useState('—');
  const [tab,setTab]=useState('mercado');
  const [autoEnabled,setAutoEnabled]=useState<boolean>(false);
+ const [v3AlertsEnabled,setV3AlertsEnabled]=useState<boolean>(true);
  const [peak,setPeak]=useState<number>(500);
  const [processed,setProcessed]=useState<Record<string,number>>({});
  const [decisions,setDecisions]=useState<string[]>([]);
