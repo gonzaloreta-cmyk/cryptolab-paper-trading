@@ -46,4 +46,5 @@ jobs:
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
           GMAIL_FROM_EMAIL: ${{ secrets.GMAIL_USER }}
+          GMAIL_ALERT_RECIPIENT: gonzalo.reta@gmail.com
         run: node scripts/v3-email-alerts.mjs
