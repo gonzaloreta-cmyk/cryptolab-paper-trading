@@ -42,18 +42,25 @@ async function getUserEmail(userId) {
 }
 async function candlesFor(symbol) {
   const pair=symbol+"USDT";
-  const hosts=["https://api.binance.com","https://api1.binance.com","https://api2.binance.com","https://api3.binance.com"];
+  // data-api.binance.vision is Binance's public market-data-only endpoint;
+  // the standard and regional API hosts remain as fallbacks.
+  const hosts=["https://data-api.binance.vision","https://api.binance.com","https://api1.binance.com","https://api2.binance.com","https://api3.binance.com"];
+  const failures=[];
   for (const host of hosts) {
     try {
-      const response=await fetch(host+"/api/v3/klines?symbol="+pair+"&interval=15m&limit=500",{headers:{Accept:"application/json"}});
-      if(!response.ok) continue;
+      const url=host+"/api/v3/klines?symbol="+pair+"&interval=15m&limit=500";
+      const response=await fetch(url,{headers:{Accept:"application/json"}});
+      if(!response.ok){failures.push(host+" HTTP "+response.status);continue;}
       const rows=await response.json();
-      if(!Array.isArray(rows)||rows.length<220) continue;
+      if(!Array.isArray(rows)){failures.push(host+" respuesta no es una lista");continue;}
+      if(rows.length<220){failures.push(host+" histórico insuficiente: "+rows.length+" velas");continue;}
       // La última vela puede estar abierta: se excluye siempre.
       return rows.slice(0,-1).map(r=>({time:Number(r[0]),open:Number(r[1]),high:Number(r[2]),low:Number(r[3]),close:Number(r[4])}));
-    } catch {}
+    } catch(error) {
+      failures.push(host+" "+(error instanceof Error?error.message:String(error)));
+    }
   }
-  throw new Error("No se pudieron descargar velas cerradas de "+symbol);
+  throw new Error("No se pudieron descargar velas cerradas de "+symbol+". Fuentes: "+failures.join(" | "));
 }
 function ema(values,period) {
   if(values.length<period)return Array(values.length).fill(0);
