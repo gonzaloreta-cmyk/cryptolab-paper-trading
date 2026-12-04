@@ -31,5 +31,6 @@ Antes de habilitarlo:
    - `RESEND_FROM_EMAIL`: remitente verificado, por ejemplo `CryptoLab <alertas@tudominio.com>`.
    - Se reutilizan `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` ya configurados para el bot.
 4. En el panel V3, dejar activada la opción Avisos por correo.
+5. Para probar la entrega antes de esperar una señal, abrir GitHub → Actions → CryptoLab V3 Email Test → Run workflow. El mensaje de prueba se envía a la dirección de la cuenta registrada.
 
-El workflow ejecuta el chequeo cada 15 minutos. El correo de destino se obtiene del usuario autenticado en Supabase. Los avisos se deduplican mientras una misma condición permanezca activa.
+El workflow principal ejecuta el chequeo cada 15 minutos. El correo de destino se obtiene del usuario autenticado en Supabase. Los avisos se deduplican mientras una misma condición permanezca activa.
