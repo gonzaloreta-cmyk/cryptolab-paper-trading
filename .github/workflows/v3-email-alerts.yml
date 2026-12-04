@@ -1,0 +1,44 @@
+name: CryptoLab V3 Email Alerts
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: cryptolab-v3-email-alerts
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run-v3-email-alerts:
+    name: run-v3-email-alerts
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout V3 strategy branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/cryptolab-v3-signal-validation
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Gmail SMTP dependency
+        run: npm install --no-save --no-package-lock nodemailer
+
+      - name: Validate alert script
+        run: node --check scripts/v3-email-alerts.mjs
+
+      - name: Evaluate closed 15-minute candles and send V3 alerts
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_FROM_EMAIL: ${{ secrets.GMAIL_USER }}
+        run: node scripts/v3-email-alerts.mjs
